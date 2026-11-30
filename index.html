@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Aurelia · space graphics test</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #dfe8f2; font: 13px/1.4 ui-monospace, 'SF Mono', Menlo, monospace; }
+      canvas { display: block; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #000; z-index: 3; transition: opacity 1.2s; }
+      #loading div { letter-spacing: 0.3em; text-transform: uppercase; font-size: 12px; opacity: 0.8; }
+      #loading.gone { opacity: 0; pointer-events: none; }
+      .hud { position: fixed; z-index: 2; pointer-events: none; text-shadow: 0 1px 2px #000; transition: opacity 0.4s; }
+      #title { top: 22px; left: 26px; }
+      #title b { display: block; font-size: 22px; letter-spacing: 0.42em; font-weight: 600; }
+      #title span { letter-spacing: 0.2em; font-size: 11px; opacity: 0.65; text-transform: uppercase; }
+      #stats { top: 22px; right: 26px; text-align: right; opacity: 0.7; font-size: 11px; }
+      #help { bottom: 22px; left: 26px; opacity: 0.7; font-size: 11px; line-height: 1.7; }
+      #help kbd { display: inline-block; min-width: 14px; padding: 0 5px; margin-right: 4px; border: 1px solid #ffffff55; border-radius: 3px; text-align: center; }
+      #mode { bottom: 22px; right: 26px; text-align: right; letter-spacing: 0.25em; font-size: 11px; text-transform: uppercase; }
+      body.clean .hud { opacity: 0; }
+      #reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; border: 1px solid #ffffff66; z-index: 2; pointer-events: none; display: none; }
+      body.manual #reticle { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="loading"><div id="loadtext">Forming the Aurelia system…</div></div>
+    <div class="hud" id="title"><b>AURELIA</b><span>a space graphics test · three.js in the browser</span></div>
+    <div class="hud" id="stats"></div>
+    <div class="hud" id="help">
+      <div><kbd>F</kbd>fly it yourself / back to the tour</div>
+      <div><kbd>mouse</kbd>steer &nbsp;<kbd>A</kbd><kbd>D</kbd>roll &nbsp;<kbd>W</kbd><kbd>S</kbd>throttle &nbsp;<kbd>⇧</kbd>boost</div>
+      <div><kbd>V</kbd>next camera &nbsp;<kbd>H</kbd>hide all this</div>
+    </div>
+    <div class="hud" id="mode"></div>
+    <div id="reticle"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

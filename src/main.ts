@@ -18,9 +18,17 @@ await say('Warming up the shaders…')
 // Compile against the target the frame really draws into: three keys programs on the output colour space, and the
 // HDR buffer is linear where the screen is sRGB. Compiled with no target bound, every program would build again on
 // the first frames (a hitch). Then one real frame, for the post passes.
+// (you're hidden until you step out, but your program is built now with everything else)
+// (and so are a house's room and the fireworks, which show only when you open a door or light the fuse)
+world.walker.suit.group.visible = true
+world.homes.warm(true)
+world.fireworks.warm(true)
 renderer.setRenderTarget(composer.readBuffer)
 await renderer.compileAsync(scene, camera)
 renderer.setRenderTarget(null)
+world.walker.suit.group.visible = false
+world.homes.warm(false)
+world.fireworks.warm(false)
 composer.render(0)
 $('loading').classList.add('gone')
 startGame(world)

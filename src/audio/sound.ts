@@ -258,35 +258,180 @@ class Sound {
     }
   }
 
+  // ---- The old town: its houses, the things you throw about, the fireworks (city/, fx/fireworks.ts) ----
+
+  /** A house's door: its hinge's creak as it swings, and the latch when it shuts. */
+  creak(opening: boolean): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.9 + Math.random() * 0.2
+    this.tone(t, 0.55, 'sawtooth', 190 * r, opening ? 240 * r : 150 * r, 0.018, 0.08, 900, 0.2)
+    this.burst(t, 0.5, 'bandpass', 1400 * r, 1100 * r, 6, 0.08, 0.05)
+    if (!opening) {
+      this.burst(t + 0.62, 0.09, 'bandpass', 1800, 900, 2, 0.5)
+      this.tone(t + 0.62, 0.14, 'sine', 120, 70, 0.14)
+    }
+  }
+
+  /** A light switch, a radio's knob, the stove's tap. */
+  click(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.035, 'highpass', 2500, 2400, 1, 0.35, 0.001)
+    this.tone(t, 0.04, 'square', 1800, 1200, 0.015, 0.001, 3000)
+  }
+
+  /** Something thrown hits something: harder, louder and lower. */
+  thud(speed: number, soft = false): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, v = clamp01(speed / 12), r = 0.85 + Math.random() * 0.3
+    if (soft) this.burst(t, 0.18, 'lowpass', 500 * r, 150, 0.7, 0.6 * v)
+    else {
+      this.burst(t, 0.16 + 0.1 * v, 'bandpass', 700 * r, 250, 1.4, 1.4 * v)
+      this.tone(t, 0.2, 'sine', 110 * r, 60, 0.3 * v)
+      this.tone(t, 0.09, 'triangle', 420 * r, 380 * r, 0.05 * v)
+    }
+  }
+
+  /** A ball kicked. */
+  kick(speed: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, v = 0.3 + 0.7 * clamp01(speed / 10)
+    this.tone(t, 0.12, 'sine', 180, 90, 0.35 * v)
+    this.burst(t, 0.07, 'bandpass', 1500, 800, 1.2, 1.2 * v)
+  }
+
+  /** A trampoline or a bed throws you back up: its springs. */
+  boing(speed: number, bed = false): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, v = clamp01(speed / 8)
+    if (bed) {
+      this.burst(t, 0.25, 'lowpass', 600, 200, 0.8, 0.8 * v)
+      this.tone(t, 0.3, 'triangle', 160, 240, 0.05 * v, 0.01, 1200)
+      return
+    }
+    this.tone(t, 0.5, 'sine', 95, 210 + 90 * v, 0.3 * (0.4 + 0.6 * v), 0.005)
+    this.tone(t, 0.6, 'triangle', 330, 250, 0.06 * v, 0.005, 1800)
+    for (let i = 0; i < 3; i++) this.tone(t + 0.02 * i, 0.4, 'sawtooth', 620 + i * 140, 520 + i * 100, 0.012 * v, 0.005, 2500) // the springs ring
+    this.burst(t, 0.15, 'lowpass', 300, 120, 0.7, 1.2 * v)
+  }
+
+  /** A goal: the town cheers (there's no crowd, but there's a horn on the cart). */
+  cheer(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    for (let i = 0; i < 3; i++) this.tone(t + i * 0.32, i === 2 ? 0.9 : 0.26, 'sawtooth', 466, 466, 0.06, 0.01, 2200, i === 2 ? 0.5 : 0.1)
+    for (let i = 0; i < 3; i++) this.tone(t + i * 0.32, i === 2 ? 0.9 : 0.26, 'sawtooth', 587, 587, 0.04, 0.01, 2200, i === 2 ? 0.5 : 0.1)
+    this.burst(t, 2.4, 'bandpass', 900, 1300, 0.8, 0.5, 0.4)
+    this.tone(t + 0.1, 0.9, 'sine', 1800, 2600, 0.03, 0.05) // a whistle
+    this.tone(t + 0.6, 0.5, 'sine', 2400, 1700, 0.025, 0.05)
+  }
+
+  /** A shell goes up: its whistle and the rush of its charge. `gain`: 0..1 with distance. */
+  whoosh(gain: number): void {
+    if (!this.ctx || this.muted || gain < 0.01) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.12, 'lowpass', 600, 200, 0.7, 1.6 * gain) // the mortar's thump
+    this.tone(t, 0.25, 'sine', 80, 50, 0.25 * gain)
+    this.burst(t + 0.05, 1.7, 'bandpass', 500, 2600, 3, 0.35 * gain, 0.2)
+    this.tone(t + 0.1, 1.5, 'sine', 900 + Math.random() * 400, 2400 + Math.random() * 800, 0.012 * gain, 0.3)
+  }
+
+  /** A shell bursts `delay` s ago (the sound's on its way: 343 m/s under the dome); crackling after, for glitter. */
+  boom(delay: number, gain: number, crackle: boolean): void {
+    if (!this.ctx || this.muted || gain < 0.01) return
+    const t = this.ctx.currentTime + delay, g = Math.min(1, gain)
+    this.burst(t, 1.8, 'lowpass', 1600, 60, 0.7, 3.2 * g, 0.004)
+    this.tone(t, 1.1, 'sine', 72, 32, 0.45 * g, 0.004)
+    this.burst(t + 0.05, 2.6, 'lowpass', 300, 60, 0.5, 0.8 * g, 0.2) // its echo off the glass
+    if (crackle)
+      for (let i = 0; i < 26; i++) {
+        const at = t + 0.7 + Math.random() * 1.8
+        this.burst(at, 0.03, 'bandpass', 2500 + Math.random() * 3000, 2000, 2, 0.5 * g, 0.001)
+      }
+  }
+
+  // The radio: a little band (a bass, a chord on the off-beat, a tune on top) made up as it plays, heard through the
+  // set's small speaker. `level`: 0 off, else how loud it reaches you (by distance, through walls). Call each frame.
+  private radioOut: GainNode | null = null
+  private radioNext = 0
+  private radioStep = 0
+  private radioKey = 0
+  private radioNote = 0
+  private radioLevel = 0
+  radio(level: number): void {
+    if (!this.ctx || this.muted) return
+    const ctx = this.ctx, now = ctx.currentTime
+    if (!this.radioOut) {
+      const out = new GainNode(ctx, { gain: 0 })
+      const hp = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 260, Q: 0.7 })
+      const lp = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3400, Q: 0.9 })
+      const box = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1100, Q: 1.2, gain: 5 })
+      out.connect(hp).connect(lp).connect(box).connect(this.master)
+      this.radioOut = out
+    }
+    const target = clamp01(level) * 0.5
+    if (Math.abs(this.radioLevel - target) > 0.003) this.radioOut.gain.setTargetAtTime((this.radioLevel = target), now, 0.08)
+    if (level <= 0.001) {
+      this.radioNext = 0
+      return
+    }
+    if (this.radioNext < now) {
+      this.radioNext = now + 0.05
+      this.radioKey = [0, 2, 5, 7, -3][Math.floor(Math.random() * 5)]
+    }
+    const e8 = 60 / 112 / 2, to = this.radioOut
+    const PROG = [0, 7, 9, 5, 0, 5, 7, 7], MAJ = [0, 4, 7], MIN = [0, 3, 7], SCALE = [0, 2, 4, 7, 9, 12, 14, 16]
+    const hz = (semi: number) => 220 * Math.pow(2, (semi + this.radioKey) / 12)
+    while (this.radioNext < now + 0.3) {
+      const t = this.radioNext, step = this.radioStep, bar = Math.floor(step / 8) % PROG.length, beat = step % 8
+      const root = PROG[bar], chord = root === 9 ? MIN : MAJ
+      if (beat === 0 || beat === 4) this.tone(t, e8 * 1.8, 'triangle', hz(root - 24), hz(root - 24), 0.16, 0.005, 700, 0, to)
+      if (beat === 6) this.tone(t, e8 * 0.9, 'triangle', hz(root - 17), hz(root - 17), 0.1, 0.005, 700, 0, to)
+      if (beat % 2 === 1) for (const c of chord) this.tone(t, e8 * 0.6, 'square', hz(root + c - 12), hz(root + c - 12), 0.022, 0.003, 1800, 0, to)
+      if (beat === 2 || beat === 6) this.burst(t, 0.05, 'highpass', 6000, 5000, 1, 0.12, 0.001, to) // a brush on the snare
+      // the tune: a walk over the scale, landing on the chord's notes on the strong beats
+      if (Math.random() < (beat % 2 === 0 ? 0.85 : 0.45)) {
+        this.radioNote = Math.max(0, Math.min(SCALE.length - 1, this.radioNote + Math.floor(Math.random() * 5) - 2))
+        let n = SCALE[this.radioNote]
+        if (beat === 0) n = root + chord[Math.floor(Math.random() * 3)]
+        const f = hz(n + 12), len = e8 * (Math.random() < 0.3 ? 1.9 : 0.95)
+        this.tone(t, len, 'sine', f, f, 0.07, 0.01, 0, len * 0.4, to)
+        this.tone(t, len * 0.7, 'triangle', f * 2, f * 2, 0.012, 0.01, 0, 0, to)
+      }
+      this.radioNext += e8
+      this.radioStep++
+    }
+  }
+
   // ---- One-shot helpers ----
 
   /** A gain into master: rises to `peak` in `atk`, holds for `hold`, then decays until t + dur. */
-  private env(t: number, dur: number, peak: number, atk: number, hold = 0): GainNode {
+  private env(t: number, dur: number, peak: number, atk: number, hold = 0, to: AudioNode = this.master): GainNode {
     const g = new GainNode(this.ctx!, { gain: 0 }), p = Math.max(peak, 0.0002)
     g.gain.setValueAtTime(0, t)
     g.gain.linearRampToValueAtTime(p, t + atk)
     if (hold > 0) g.gain.setValueAtTime(p, t + atk + hold)
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
-    g.connect(this.master)
+    g.connect(to)
     return g
   }
 
   /** Filtered noise from a random point in the shared buffer; the filter sweeps f0 → f1 over dur. */
   private burst(t: number, dur: number, type: BiquadFilterType, f0: number, f1: number, Q: number, peak: number,
-    atk = 0.005): void {
+    atk = 0.005, to: AudioNode = this.master): void {
     const ctx = this.ctx!, s = new AudioBufferSourceNode(ctx, { buffer: this.noise, loop: true })
     const f = new BiquadFilterNode(ctx, { type, Q })
     f.frequency.setValueAtTime(f0, t)
     f.frequency.exponentialRampToValueAtTime(f1, t + dur)
-    s.connect(f).connect(this.env(t, dur, peak, atk))
+    s.connect(f).connect(this.env(t, dur, peak, atk, 0, to))
     s.start(t, Math.random() * 1.9)
     s.stop(t + dur + 0.05)
   }
 
   /** An oscillator gliding f0 → f1, lowpassed when lp > 0; `hold` sustains it before the decay. */
   private tone(t: number, dur: number, type: OscillatorType, f0: number, f1: number, peak: number, atk = 0.005,
-    lp = 0, hold = 0): void {
-    const ctx = this.ctx!, o = new OscillatorNode(ctx, { type }), g = this.env(t, dur, peak, atk, hold)
+    lp = 0, hold = 0, to: AudioNode = this.master): void {
+    const ctx = this.ctx!, o = new OscillatorNode(ctx, { type }), g = this.env(t, dur, peak, atk, hold, to)
     o.frequency.setValueAtTime(f0, t)
     if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur)
     if (lp > 0) o.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: lp })).connect(g)

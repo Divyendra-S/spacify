@@ -3,6 +3,9 @@ import * as THREE from 'three'
 // Lamps without lights. AGENTS.md: the scene has a fixed set of real lights, and adding one recompiles every material.
 // So floodlights, pad lights and cave lamps are "light decals": a fixed-size uniform array the terrain and base shaders
 // read. Each frame the 16 lamps nearest the camera go into it (camera-relative positions); the rest wait their turn.
+// Every shader that reads them loops over the filled slots for every pixel, so a lamp that can't light anything seen
+// stays out: one whose reach is all outside the view, or one on the other side of the dome's glass from the eye (from
+// inside it's opaque). Under the dome that's all of them by day (the lanterns are off), and the loop ends at once.
 
 export const MAX_LAMPS = 16
 
@@ -32,9 +35,10 @@ export const LAMP_GLSL = /* glsl */ `
   }
 `
 
-type Lamp = { local: THREE.Vector3; color: THREE.Vector3; reach: number; parent: THREE.Object3D; on: () => number }
+type Lamp = { local: THREE.Vector3; color: THREE.Vector3; reach: number; parent: THREE.Object3D; on: () => number; zone: number }
 
 const _p = new THREE.Vector3()
+const _s = new THREE.Sphere()
 
 export class Lamps {
   private all: Lamp[] = []
@@ -42,21 +46,23 @@ export class Lamps {
   private order: number[] = []
   private byReach = (a: number, b: number) => this.d2[a] - this.d2[b]
 
-  // `color` is linear RGB times intensity; `on` (0..1) lets a lamp blink or switch off.
-  add(parent: THREE.Object3D, local: THREE.Vector3, color: THREE.Color, intensity: number, reach: number, on: () => number = () => 1) {
-    this.all.push({ local: local.clone(), color: new THREE.Vector3(color.r, color.g, color.b).multiplyScalar(intensity), reach, parent, on })
+  // `color` is linear RGB times intensity; `on` (0..1) lets a lamp blink or switch off; `zone` 1 is under the dome.
+  add(parent: THREE.Object3D, local: THREE.Vector3, color: THREE.Color, intensity: number, reach: number, on: () => number = () => 1, zone = 0) {
+    this.all.push({ local: local.clone(), color: new THREE.Vector3(color.r, color.g, color.b).multiplyScalar(intensity), reach, parent, on, zone })
     this.d2.push(0)
     this.order.push(this.order.length)
   }
 
-  // After matrices are updated (camera-relative, via the floating origin).
-  update(enabled: boolean) {
+  // After matrices are updated (camera-relative, via the floating origin). `view`: the camera's frustum; `zone`: the
+  // eye's (1 well inside the dome: then only its own lamps can light what's seen, -1 for any).
+  update(enabled: boolean, view?: THREE.Frustum, zone = -1) {
     const P = lampUniforms.uLampPos.value, C = lampUniforms.uLampCol.value
     const n = this.all.length
     for (let i = 0; i < n; i++) {
       const l = this.all[i]
       _p.copy(l.local).applyMatrix4(l.parent.matrixWorld)
-      this.d2[i] = l.on() > 0.01 ? _p.lengthSq() - l.reach * l.reach : Infinity
+      const seen = (zone < 0 || l.zone === zone) && (!view || view.intersectsSphere(_s.set(_p, l.reach)))
+      this.d2[i] = seen && l.on() > 0.01 ? _p.lengthSq() - l.reach * l.reach : Infinity
     }
     const d2 = this.d2
     this.order.sort(this.byReach) // ~50 numbers, in place

@@ -10,6 +10,7 @@ export type GardenPlan = {
   houses: { x0: number; z0: number; x1: number; z1: number; door: number[] }[]
   parks: number[][]
   lines: number[]
+  pitch?: number[] | null
 }
 
 const N = 512
@@ -98,6 +99,16 @@ export function gardenMap(plan: GardenPlan) {
     Gr[k] *= 1 - bare
     B[k] *= 1 - bare
   })
+  // the pitch (play.ts): mown, no flowers
+  if (plan.pitch) {
+    const [x0, z0, x1, z1] = plan.pitch
+    each(x0, z0, x1, z1, 3, (k, x, z) => {
+      const d = Math.max(x0 - x, x - x1, z0 - z, z - z1)
+      const c = 1 - ss(0.5, 2.5, d)
+      B[k] *= 1 - c
+      Gr[k] *= 1 - 0.52 * c
+    })
+  }
   // houses: nothing grows under them, a bed of flowers along each front, and a path of flags from the door to the lane
   for (const h of plan.houses) {
     each(h.x0, h.z0, h.x1, h.z1, 2.2, (k, x, z) => {

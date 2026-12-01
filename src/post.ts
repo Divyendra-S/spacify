@@ -23,6 +23,7 @@ export function finishPass(exposure: number) {
       uTexel: { value: new THREE.Vector2(1, 1) }, // one pixel, in uv
       uNearFar: { value: new THREE.Vector2(0.05, 1e10) }, // the camera's near and far planes
       uLook: { value: 0 }, // 0: the airless look (ACES); 1: under the dome, Small Magic's
+      uIndoor: { value: 0 }, // 1 in a house's rooms (city/homes.ts): there the creases darken again
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -37,7 +38,7 @@ export function finishPass(exposure: number) {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tDiffuse, tDepth;
-      uniform float time, aspect, sunSeen, uLook;
+      uniform float time, aspect, sunSeen, uLook, uIndoor;
       uniform vec2 sun, uProj, uTexel, uNearFar;
       in vec2 vUv;
       // the distance along the view of a depth (reversed: n f / (n + d (f - n)))
@@ -61,9 +62,12 @@ export function finishPass(exposure: number) {
         vec3 N = cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(b.z) ? u : b);
         N *= inversesqrt(max(dot(N, N), 1e-24));
         if (dot(N, P) > 0.0) N = -N;
-        const float R = 1.0;
-        float px = min(R * uProj.y * 0.5 / (w * uTexel.y), 56.0); // the reach, in pixels (capped close in: 16 taps over a
-        // wider disc only sparkle)
+        // (indoors a shorter reach and a smaller disc: there everything's close, and the creases are small)
+        // (the room's own corners are darkened in its shader, roomAO(), and the furniture has blob shadows: this is for
+        // the small creases, so a short reach, which keeps it from haloing what hangs in front of a wall: curtains, beams)
+        float R = uIndoor > 0.5 ? 0.28 : 1.0;
+        float px = min(R * uProj.y * 0.5 / (w * uTexel.y), uIndoor > 0.5 ? 18.0 : 56.0); // the reach, in pixels (capped
+        // close in: 16 taps over a wider disc only sparkle)
         if (px < 2.0) return 1.0;
         float spin = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         float sum = 0.0;
@@ -74,7 +78,8 @@ export function finishPass(exposure: number) {
           float vv = dot(v, v), f = max(R * R - vv, 0.0);
           sum += f * f * f * max((dot(v, N) - 0.002 * w - 0.01) / (vv + 0.01), 0.0);
         }
-        return mix(max(0.0, 1.0 - sum * 1.1 * 5.0 / 16.0), 1.0, smoothstep(80.0, 150.0, w));
+        float o = max(0.0, 1.0 - sum * 1.1 * 5.0 / 16.0 / (R * R * R * R * R * R));
+        return mix(uIndoor > 0.5 ? mix(1.0, o, 0.5) : o, 1.0, smoothstep(80.0, 150.0, w));
       }
       out vec4 fragColor;
       #define texture2D texture
@@ -95,7 +100,8 @@ export function finishPass(exposure: number) {
         if (!(all(greaterThanEqual(c, vec3(0.0))) && all(lessThanEqual(c, vec3(65000.0))))) c = vec3(0.0);
         // (it's the shade's light that's occluded: where the sun falls directly, much less of it shows)
         // (not under the dome: its look is a painter's, and there the sky lights every crease)
-        if (uLook < 0.999) c *= mix(occlusion(vUv), 1.0, smoothstep(0.08, 0.9, dot(c, vec3(0.2126, 0.7152, 0.0722))));
+        // (but in a house's rooms, lit only through their windows, they do: the floor under a table, a room's corners)
+        if (uLook < 0.999 || uIndoor > 0.5) c *= mix(occlusion(vUv), 1.0, smoothstep(0.08, 0.9, dot(c, vec3(0.2126, 0.7152, 0.0722))));
         if (sunSeen > 0.001) {
           vec2 axis = vec2(0.5) - sun;
           vec3 fl = vec3(0.0);

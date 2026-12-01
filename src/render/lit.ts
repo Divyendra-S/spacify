@@ -208,8 +208,48 @@ export function litMaterial(detail: THREE.Texture, outside: boolean, ambient: TH
             vec3 V0 = normalize(-vPos), rf = reflect(-V0, n);
             float fres = 0.12 + 0.88 * pow(1.0 - abs(dot(n, V0)), 4.0);
             vec3 sky = mix(uHaze * 0.7, uSkyCol * 0.8, clamp(dot(rf, uUp) * 1.6 + 0.2, 0.0, 1.0)) * (0.1 + 0.9 * uDay);
-            vec3 room = vec3(0.05, 0.042, 0.035) * (0.5 + pHash(seed.xy * 7.0)) * (0.4 + 0.6 * smoothstep(-0.8, 0.6, uv.y / hw.y));
-            room += vec3(1.0, 0.62, 0.3) * 1.4 * step(0.45, seed.z) * (1.0 - uDay) * (0.5 + 0.5 * smoothstep(-1.0, 0.8, uv.y / hw.y));
+            // The room behind it (interior mapping): a box of a room the window looks into, its walls, floor and ceiling
+            // found per pixel where the eye's ray through the glass meets them, so it has depth as you walk by. Its
+            // size, colours and picture are the window's own; by day it's lit dimly through the window, by night half
+            // of them by a lamp.
+            vec3 T = cross(uUp, n);
+            T *= inversesqrt(max(dot(T, T), 1e-6));
+            float sgn = dot(dFdx(vPos), T) * dFdx(uv.x) + dot(dFdy(vPos), T) * dFdy(uv.x) < 0.0 ? -1.0 : 1.0;
+            vec3 rd = vec3(dot(-V0, T) * sgn, dot(-V0, uUp), max(dot(V0, n), 0.03));
+            vec3 ro = vec3(uv.x, uv.y, 0.0);
+            float Wr = hw.x + 0.8 + 1.4 * seed.x, D = 2.2 + 2.4 * seed.y, Fb = hw.y + 0.8, Ct = hw.y + 0.55;
+            vec3 tt = vec3(((rd.x >= 0.0 ? Wr : -Wr) - ro.x) / (rd.x + (rd.x >= 0.0 ? 1e-5 : -1e-5)), ((rd.y >= 0.0 ? Ct : -Fb) - ro.y) / (rd.y + (rd.y >= 0.0 ? 1e-5 : -1e-5)), D / rd.z);
+            float t = min(tt.x, min(tt.y, tt.z));
+            vec3 h = ro + rd * t;
+            vec3 hue3 = clamp(abs(fract(pHash(seed.yz * 3.1) + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+            vec3 paint = mix(vec3(0.78, 0.72, 0.62), hue3, 0.28), rc;
+            if (t == tt.y) {
+              if (rd.y > 0.0) rc = vec3(0.72, 0.7, 0.66) * 0.8; // the ceiling
+              else {
+                float bd = fract(h.x / 0.16 + 0.5 * floor(h.z / 1.3));
+                rc = vec3(0.36, 0.22, 0.12) * (0.8 + 0.35 * pHash(vec2(floor(h.x / 0.16), floor(h.z / 1.3)))) * (0.7 + 0.3 * smoothstep(0.0, 0.08, min(bd, 1.0 - bd)));
+              }
+            } else {
+              rc = paint * (t == tt.z ? 1.0 : 0.82);
+              // a panelled dado, darker; and on the back wall a picture
+              if (h.y < -Fb + 0.9) rc = mix(paint, vec3(0.3, 0.22, 0.16), 0.55) * (0.85 + 0.15 * step(0.02, abs(h.y + Fb - 0.88)));
+              if (t == tt.z) {
+                vec2 pc = vec2((seed.x - 0.5) * Wr, 0.25), pq = abs(h.xy - pc);
+                if (pq.x < 0.42 && pq.y < 0.3) rc = pq.x < 0.36 && pq.y < 0.24 ? mix(hue3 * 0.6 + 0.15, vec3(0.85, 0.75, 0.5), step(0.0, h.y - pc.y)) : vec3(0.25, 0.17, 0.1);
+              }
+            }
+            // light: the day's through the window (falling off with depth), and a lamp at night in half the rooms
+            float sunUp = smoothstep(-0.03, 0.08, dot(uUp, uSun)) * uSunI;
+            vec3 dayL = (uSkyCol * 0.13 + uSunTint * 0.22 * sunUp) * (0.06 + 0.94 * uDay) / (1.0 + 0.1 * h.z * h.z);
+            vec3 lp = vec3((seed.z - 0.5) * Wr, Ct - 0.45, D * 0.55) - h;
+            float on = step(0.45, seed.z) * (1.0 - uDay);
+            vec3 lampL = vec3(1.0, 0.62, 0.3) * 1.5 * on / (1.0 + 0.3 * dot(lp, lp));
+            vec3 room = rc * (dayL + lampL + 0.003);
+            // curtains drawn back to either side, in the window itself
+            float cw = hw.x * (0.2 + 0.15 * seed.x), cur = smoothstep(hw.x - cw - fwd, hw.x - cw + fwd, abs(uv.x)) * step(0.3, seed.y);
+            vec3 curtain = hue3 * 0.45 + 0.2;
+            curtain *= (0.75 + 0.25 * sin(uv.x * 55.0)) * ((uSkyCol * 0.13 + uSunTint * 0.22 * sunUp) * (0.06 + 0.94 * uDay) + vec3(1.0, 0.62, 0.3) * 0.9 * on);
+            room = mix(room, curtain, cur);
             glassCol = mix(room, sky, fres * 0.85) + vec3(2.0) * pow(max(dot(rf, uSun), 0.0), 600.0) * uSunI;
           } else if (surf == ${LOOK.bark}) {
             // bark (city/trees.ts): long plates up the trunk, dark furrows between that wander, moss low down and on

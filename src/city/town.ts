@@ -8,7 +8,7 @@ import { DOME, GATES } from './air'
 import { HILL, POND, domeRelief, outsideTown } from './relief'
 import { buildPond } from './pond'
 import { buildDome } from './dome'
-import { fence, house } from './houses'
+import { fence, house, type HouseInfo } from './houses'
 import { TREE, buildTrees } from './trees'
 
 // Vesk Station, the old town: forty years of the Vesk Combine on a grid of streets, 1.8 km west of the Cistern.
@@ -57,6 +57,8 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
   const boxes: Box[] = [] // walker colliders, town frame (converted to the Cistern's frame by the game)
   const discs: Disc[] = []
   const night = () => 1 - 0.85 * baseLight.uSunI.value
+  // (under the dome there's a sky's light by day, so its lanterns are off then, and come on as the sun goes)
+  const dusk = () => Math.max(0, 1 - 1.25 * baseLight.uSunI.value)
 
   // darkish paint: under a raw sun with no air, anything paler than this burns out to white
   const concrete = [0x8a857c, 0x7d7a73, 0x958e82, 0x74716b, 0x878075, 0x6f6c66], roofDirt = 0x75726c, white = 0xa9a69f, dark = 0x2f2e2c
@@ -273,7 +275,7 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
         glow.add(new THREE.BoxGeometry(0.24, 0.44, 0.24), HDR(2.6, 1.9, 1.0), [lx, y + 3.73, lz])
         hull.add(new THREE.ConeGeometry(0.27, 0.26, 4), iron, [lx, y + 4.11, lz], [0, Math.PI / 4, 0])
         hull.add(new THREE.SphereGeometry(0.045, 8, 6), iron, [lx, y + 4.27, lz])
-        lamps.add(group, new THREE.Vector3(lx, y + 3.7, lz), new THREE.Color(1, 0.8, 0.55), 5, 16, night)
+        lamps.add(group, new THREE.Vector3(lx, y + 3.7, lz), new THREE.Color(1, 0.8, 0.55), 5, 16, dusk, 1)
         continue
       }
       hull.add(new THREE.CylinderGeometry(0.14, 0.2, 7.5, 6), 0x7d8087, [px, y + 3.75, pz])
@@ -292,7 +294,14 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
 
   // ---- the dome over the middle of the town, and under it the gardens: houses round courtyards, the square a green
   const domeMeshes = buildDome(group, hull, glow, boxes)
-  const garden = { houses: [] as { x0: number; z0: number; x1: number; z1: number; door: number[] }[], trees: [] as number[][], parks: [] as number[][] }
+  const garden = { houses: [] as { x0: number; z0: number; x1: number; z1: number; door: number[]; info: HouseInfo }[], trees: [] as number[][], parks: [] as number[][], pitch: null as number[] | null }
+  // (the first green out of the square is a football pitch (play.ts): its trees stand back from it, along its sides)
+  const offPitch = (x: number, z: number) => {
+    const p = garden.pitch
+    if (!p || x < p[0] - 3 || x > p[2] + 3 || z < p[1] - 4 || z > p[3] + 4) return [x, z]
+    const cz = (p[1] + p[3]) / 2, s = z < cz ? -1 : 1
+    return [x, cz + s * ((p[3] - p[1]) / 2 + 4 + (Math.abs(z - cz) % 3))]
+  }
   const ground = (x: number, z: number) => -drop(x, z) + domeRelief(x, z) // (and under the dome, its hills: relief.ts)
 
   // ---- blocks: houses and workshops between the streets; tank farm east, landing field west, the driver north
@@ -308,12 +317,13 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
         // under the dome. The square, and one block in four, is a green: trees, grass, flowers, paths
         if (d < 60 || rnd2() < 0.22) {
           garden.parks.push([bx0, bz0, bx1, bz1])
+          if (d >= 60 && !garden.pitch) garden.pitch = [cx - 21, cz - 12.5, cx + 21, cz + 12.5]
           const n = d < 60 ? 9 : 5 + Math.floor(rnd2() * 3)
           for (let k = 0; k < n; k++) {
             const a = (k / n) * Math.PI * 2 + rnd2() * 0.5, r = (d < 60 ? 17 : 10) + rnd2() * 9
-            garden.trees.push([cx + Math.cos(a) * r, cz + Math.sin(a) * r, 0.75 + rnd2() * 0.45])
+            garden.trees.push([...offPitch(cx + Math.cos(a) * r, cz + Math.sin(a) * r), 0.75 + rnd2() * 0.45])
           }
-          if (d >= 60) garden.trees.push([cx + (rnd2() - 0.5) * 8, cz + (rnd2() - 0.5) * 8, 1.1])
+          if (d >= 60) garden.trees.push([...offPitch(cx + (rnd2() - 0.5) * 8, cz + (rnd2() - 0.5) * 8), 1.1])
           continue
         }
         // houses along each side of the block, fronts to the lane, gardens behind: the long sides whole, the short
@@ -332,7 +342,7 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
             const floors = rnd2() < 0.22 ? 3 : 2
             const h = house(hull, glow, boxes, rnd2, hx, hz, w, dd, face, ground(hx, hz), floors)
             const fw = ns ? w : dd, fd = ns ? dd : w
-            garden.houses.push({ x0: hx - (ns ? fw : fd) / 2, z0: hz - (ns ? fd : fw) / 2, x1: hx + (ns ? fw : fd) / 2, z1: hz + (ns ? fd : fw) / 2, door: h.door })
+            garden.houses.push({ x0: hx - (ns ? fw : fd) / 2, z0: hz - (ns ? fd : fw) / 2, x1: hx + (ns ? fw : fd) / 2, z1: hz + (ns ? fd : fw) / 2, door: h.door, info: h.info })
             // a picket fence along the front garden, with a gap at the gate
             if (rnd2() < 0.55) {
               const e = 0.8
@@ -630,7 +640,7 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
     }
   // a few bushes in the greens, by their trees
   for (const [bx0, bz0, bx1, bz1] of garden.parks)
-    for (let k = 0; k < 4 && bx0 * bx1 > 0; k++) garden.trees.push([bx0 + 6 + rnd2() * (bx1 - bx0 - 12), bz0 + 6 + rnd2() * (bz1 - bz0 - 12), 0.7 + rnd2() * 0.4, TREE.bush]) // (not in the square: its paths)
+    for (let k = 0; k < 4 && bx0 * bx1 > 0; k++) garden.trees.push([...offPitch(bx0 + 6 + rnd2() * (bx1 - bx0 - 12), bz0 + 6 + rnd2() * (bz1 - bz0 - 12)), 0.7 + rnd2() * 0.4, TREE.bush]) // (not in the square: its paths)
   const trees = buildTrees(group, hull, garden.trees, discs, ground)
   buildPond(group)
   // (you can wade in at its edge, but no further: its water's edge is about 12 m out, give or take its banks' wander)
@@ -653,6 +663,8 @@ export function buildTown(parent: THREE.Object3D, pos: THREE.Vector3, quat: THRE
     home,
     garden,
     trees,
+    ground,
+    litWin,
     dome: domeMeshes,
     lines,
     update(time: number, dt: number) {

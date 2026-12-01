@@ -288,7 +288,9 @@ export function buildTrees(parent: THREE.Object3D, hull: Builder, spots: number[
   // (`shell`: only the touches near its surface, for trees seen from off: those deep in it are hidden by those over them)
   const clump = (c: THREE.Vector3, r: number, pal: THREE.Color[], mid: THREE.Vector3, leaf = 0.34, dens = 38, squash = 0.8, sway = 0.6, shell = false) => {
     nrm.copy(c).sub(mid).normalize()
-    both(c.x, c.y - r * 0.08, c.z, { w: r * 0.86, h: r * 0.8 * squash, turn: R() * TAU, seed: R(), kind: 2, colour: ramp(pal, 0.12 + 0.1 * R()).clone(), normal: nrm.clone(), inner: 0.35, sway })
+    // (the mass stays inside its leaves, and only a shade darker than the leaves deep in the crown: seen close it was
+    // a black hole in the tree)
+    both(c.x, c.y - r * 0.08, c.z, { w: r * 0.74, h: r * 0.68 * squash, turn: R() * TAU, seed: R(), kind: 2, colour: ramp(pal, 0.2 + 0.1 * R()).clone(), normal: nrm.clone(), inner: 0.55, sway })
     const n = Math.round(dens * r * r)
     for (let i = 0; i < n * 1.3; i++) {
       const edge = i >= n, u = R() * 2 - 1, a = R() * TAU, s = Math.sqrt(1 - u * u), k = edge ? 0.95 + 0.32 * R() : 0.4 + 0.6 * Math.cbrt(R())

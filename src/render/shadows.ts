@@ -252,6 +252,18 @@ export class Shadows {
       b.layers.set(CASTER)
       s.add(a, b)
     }
+    // and a skinned one (you, on foot: people/suit.ts)
+    const skin = box.clone()
+    const n = skin.getAttribute('position').count
+    skin.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(n * 4), 4))
+    skin.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(n * 4).fill(0.25), 4))
+    const sk = new THREE.SkinnedMesh(skin)
+    const bone = new THREE.Bone()
+    sk.add(bone)
+    sk.bind(new THREE.Skeleton([bone]))
+    sk.frustumCulled = false
+    sk.layers.set(CASTER)
+    s.add(sk)
     const cam = this.cams[0]
     cam.position.set(0, 0, 0).addScaledVector(this.sun, 10)
     cam.updateMatrixWorld()

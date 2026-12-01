@@ -12,7 +12,8 @@ land at the Cistern base, walk in through an airlock, ride a lift 60 m down to a
 first jobs follow (a crash site, ice cores, a gate run, Vesk Station, the old town 1.8 km west), then the Glint: a
 sphere in a gap in the Shoals that takes you to the Cinder system and its black hole, and back. The old town's middle is
 under a glass dome with air in it: a painted sky, haze, a meadow rolling up into wooded hills, a pond, trees and
-flowers (see "The dome").
+flowers (see "The dome"). Every house there can be gone into, and there are things to throw about, a football pitch,
+trampolines and fireworks (see "The houses").
 `npm run dev` serves it on http://localhost:5174 (`?town` starts on foot just inside the dome's west gate, as C on the
 title does); `npm run check` type-checks.
 
@@ -20,10 +21,15 @@ title does); `npm run check` type-checks.
 
 It has to hold a steady 60 fps without heating up a MacBook. Measured at 1280×760 (Apple M5): the tour runs about 60
 draw calls and 1.35M triangles; inside the base, 25–70 draws; at Cinder, about 56 draws. Under the dome, at a Retina
-screen's top ratio of 1.5 (1920×1140): 110–280 draws and 2.7–4.4M triangles, with at most one frame in 240 over 16.7 ms. On foot on Vesk in daylight the
-counts include the sun's shadow pass: in the old town's streets 40–100 draws and 3.0–4.3M triangles; on open ground
-40–115 draws and about 3.1M (the rocks are about 0.4M of that, nearly all of it collapsed to nothing in the vertex
-shader). There are 56 shader programs, and none compile after load. Check new work against those numbers.
+screen's top ratio of 1.5 (1920×1140), with the figure in view: 140–320 draws and 3.2–5.5M triangles, and no frame in
+240 over 16.7 ms anywhere, the heaviest view (from the south-west hill's top over the town) included: uncapped, it
+takes about 11 ms. That view is bound by its pixels, so it's the one to time after a change to the grass, trees, sky or
+lamps. On foot on Vesk in daylight the counts include the sun's shadow pass and the figure: on open ground 45–145
+draws and 3.4–4.7M triangles, up to 185 draws and 5.4M with the Cistern and the town in view, and no frame over 17 ms
+(the rocks are about 0.4M, nearly all of it collapsed to nothing in the vertex shader). The figure is one draw of 300k
+triangles, and one more in the shadow pass: 0.2–0.7 ms a frame. In a house's room at ratio 1.5: 100–135 draws, no
+dropped frames, and uncapped 6–7 ms with its door shut, 12–15 ms with it open (the outside through the doorway). There
+are 63 shader programs, and none compile after load. Check new work against those numbers.
 
 ### Where things are
 
@@ -33,12 +39,15 @@ shader). There are 56 shader programs, and none compile after load. Check new wo
 - `src/space/`: the clock, bodies, orbits and gravity.
 - `src/terrain/`: the quadtree and the worker tiles; `scatter.ts`, the rocks on the ground; `boulders.ts`, the big ones.
 - `src/base/`: the Cistern, with its layout, meshes, colliders, doors and lift.
-- `src/people/`: the suit and walking.
+- `src/people/`: the suit (`astronaut.glb`, the model; `suit.ts`: its shader, the gait and the retargeting) and
+  walking (`walker.ts`: moving, jumping, and the first- and third-person cameras).
 - `src/flight.ts`: the tour, the pilot (flight, hover, landing, autopilot, boost) and the camera director.
 - `src/input.ts`: keys by `e.code` and the mouse by pointer lock (raw movement), shared by every mode.
 - `src/story/props.ts` and the story section of `game.ts`: Act I's jobs, objectives and the visor marker.
 - `src/render/shadows.ts`: the sun's shadows. `src/render/lit.ts`: the shared lit material and the `Builder`.
 - `src/city/town.ts`: Vesk Station, the old town; `houses.ts`, its houses. `src/space/glint.ts`: the Glint and Cinder.
+- The houses' rooms and the things to do in town: `src/city/homes.ts` (doors, rooms, their light), `src/city/play.ts`
+  (loose things and their physics, the pitch, trampolines), `src/fx/fireworks.ts`.
 - The dome (`src/city/`): `relief.ts` (the lie of the land), `dome.ts` (its sky, glass, wall and gates), `air.ts` (its
   light and haze), `garden.ts` (what grows where), `grass.ts` (the grass and flowers), `trees.ts`, `pond.ts`.
 - `src/audio/sound.ts`: every sound, synthesized (no files). `src/ui/map.ts`: the map (M).
@@ -49,8 +58,9 @@ Scene into one half-float buffer (its depth a texture) → bloom → finish (amb
 mapping, grade, vignette, grain) → FXAA.
 
 - The ambient occlusion is worked out in the finish pass from the depth (one pass, 16 taps, within 150 m only, and
-  mostly in the shade: where the sun falls directly it hardly shows; not under the dome). `depthW()` there gives the
-  distance back from the depth (see "Depth").
+  mostly in the shade: where the sun falls directly it hardly shows; not under the dome, except in a house's rooms
+  (`uIndoor`), where it reaches 28 cm and is softer). `depthW()` there gives the distance back from the depth (see
+  "Depth").
 
 - No multisampling and no `antialias: true`: on Metal a multisampled half-float buffer flickers black. FXAA does edges.
 - No `OutputPass`: the finish pass already tone-maps. Put new screen effects in the finish shader, not a new pass.
@@ -128,7 +138,9 @@ daylight the sky's
 stars dim to 4%, as they would for an eye adapted to the ground.
 
 Base lamps, floodlights and cave lights are **light decals** (`src/render/lamps.ts`): a 16-entry uniform array of the
-lamps nearest the camera, read by the terrain and base shaders. Intensities are calibrated so a wall 2 m from a lamp
+lamps nearest the camera, read by the terrain and base shaders. Only lamps whose reach is in view get a slot, and a
+lamp has a zone: under the dome only its own lanterns count, and they're out by day (every pixel loops over the 16, so
+empty slots are the cheap ones). Intensities are calibrated so a wall 2 m from a lamp
 reads about 1. Anything brighter blows out under bloom, so check new lamps against that. Things that glow (engines,
 bulbs, screens) are bright `MeshBasicMaterial`s and bloom.
 
@@ -182,14 +194,72 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   dabs near, 250k far and 140k for the shadows: the trees are the dome's biggest cost after the grass.
 - Half the houses are half-timbered (`houses.ts`: studs, rails, braces and gable struts, boxes in the town's mesh). The
   wall's inner face is ivy (`LOOK.ivy`). Lamps are iron lantern posts, merged into the town's mesh and its glow.
+- A window's glass (`LOOK.glass` in `lit.ts`) shows a room behind it by interior mapping: the eye's ray through the
+  pane meets a box of a room (walls, a dado, a picture, floorboards, a ceiling, curtains), each window's own; dim by
+  day, and by night half of them lamplit. No geometry and no textures.
+- One green out of the square (`garden.pitch`) is a football pitch, mown short; the town keeps its trees off it.
 - The pond (`pond.ts`, after Small Magic's water) is one disc at the town's level, drawn where the ground under it is
   lower, so its shore is wherever `domeRelief()` brings the land down to it.
 - Clouds' shadows (`cloudShade()` in `air.ts`) cross everything lit under the dome.
 - The dome's sky (`dome.ts`) is painted per pixel and drawn first, so everything outside it fails the depth test.
+  Its skyline (mountains, downs, woods: noise of the azimuth only) is baked at load into a 4096×1 strip (`bakeRidges()`),
+  and clouds stop early where they'd be clear.
   Woods are painted along the glass's foot to fill the gaps between the real ones; they fade out within 80 m of the eye.
   From inside (`terrain.enclosed`) the terrain draws outside tiles only where a gate's mouth could show them
   (`terrain.windows`), and the background is the haze's colour. A tile wholly inside the wall splits no further than
   level 11 (`terrain.flat`): the floor's level, and drawn by its shader.
+
+### The houses (`src/city/homes.ts`, `play.ts`, `src/fx/fireworks.ts`)
+
+- Every house's door is one instance of one draw (`Homes.doors`), hinged and swung inward; the house's wall has a hole
+  cut for it (`holed()` in `houses.ts`). Its ground floor is a furnished room, built (`furnish()`, a few milliseconds,
+  from the house's own measure and seed: its windows where its windows are) when you come within 7 m of its door. Only
+  one room exists at a time, and the last four are kept. The house's own collider box is switched off (`Box.on`) while
+  its room's walls, furniture, floors and ceiling are the walker's (`WalkWorld.house`, `levels`, `ceils`).
+- A room is lit as a room is, all in its own shader (`homeMaterial`, `ROOM_GLSL`, shared by the suit and the props):
+  the sun through each window (and the open door) as a patch cut by the glazing bars, worked out from the openings'
+  rectangles and dappled by the shadow map where the ray leaves the room; the sky and garden through each opening; up
+  to four lamps; and all that bounced round the room, worked out once a frame on the CPU and tinted by the room's own
+  colours. Sunbeams are one box inside the walls, drawn from inside (`shaftMaterial`): each window's beam is its panes swept along the sun, and how much of the eye's ray is in it is worked out exactly, not marched. Inside,
+  the eye adapts (exposure 1.5) and there's no haze.
+- Seen from inside a room, the outside is drawn only where the open doorway shows it, and not at all with the door shut
+  (`Homes.outlook()`, and the end of the frame in `game.ts`: everything but the room, the doors, the loose things and
+  you is hidden for the main pass, after the shadow pass, which still needs it). Behind the room's walls it would cost
+  as much as the room.
+- E works the door, the lights, the radio (a little band made up as it plays: `sound.radio()`), the stove, and the bed
+  (you sleep half a Vesk day: `clock.t` jumps 4.2 days while the screen is dark).
+- Loose things (`play.ts`): chairs, pillows, cushions and plants come with a room; crates and barrels stand by doors;
+  balls lie on the greens. Each kind is one instanced draw. Its own small rigid-body sim in the town's frame (box
+  corners or a sphere against the ground, floors, the town's boxes and trees, the room's walls; impulses with
+  friction; asleep when still). E picks up, a click throws (or kicks a ball at your feet); walking into things shoves
+  them. The pitch has goals that cheer and set off a salute; trampolines throw you up to about 18 m (hold Space), and
+  past 6 m/s the figure flips.
+- Fireworks: every spark is a point in one draw whose path (drag and gravity, exact) is worked out in the vertex shader
+  from where, when and how fast it started; sparks are written to a ring buffer and only the written part is uploaded.
+  A burst lights the town through one light decal. E at the cart in the square starts a show.
+
+### The figure (`src/people/`)
+
+- The suit is a model: `src/people/astronaut.glb`, Grab3D's "Astronaut in Spacesuit" (CC0, AI-assisted; see
+  `LICENSES/astronaut-grab3d.txt`). One skinned mesh of 300k triangles on a 24-bone humanoid rig, with 2K colour,
+  roughness/metal and normal maps; 14 MB, the one file the game loads. `buildWorld()` starts loading it first and
+  `dress()`es the walker with it. Its own walk and run clips aren't used. If it fails to load, you walk unseen.
+- It's drawn with our own shader (`suit.ts`): GGX on its maps, lit as the base or the dome would light it, dust on the
+  boots, the gold visor sharpened to near a mirror (the maps have it rough). Outside, its white is held just under
+  bloom's threshold in the raw sun. The shadow pass needs the skinned depth program, so `warm()` in `shadows.ts`
+  compiles one, and `main.ts` shows the suit while it precompiles.
+- The gait is procedural, not clips, on a skeleton of our own that nothing draws: feet are planted in the world and
+  swung to where the body will be, a walk's foot down 60% of its stride and a sprint's a fifth, rolling heel to toe
+  (the toes stay flat); two-bone IK puts the legs on them, the hips drop a few centimetres to reach, and the body
+  leans and banks. Low gravity lengthens the stride. `dress()` gives our skeleton the model's proportions (each leg's
+  own lengths and ankle height: the rig isn't symmetrical), and `retarget()` turns the model's bones to match ours
+  every frame, its A-pose's limbs first turned to hang straight as ours do.
+- Third person is the default, over the right shoulder on springs, and pulled in by what it would go through; V
+  switches (remembered in `localStorage`). In first person the suit still casts its shadow.
+- Moving accelerates and stops on exponential curves; jumping has coyote time, a buffer and a short hop if you let go.
+- Besides the ground and the Cistern's floors, the walker stands on `levels` (a room's floor, furniture, a trampoline:
+  a rectangle or disc on the town's tilted plane; `bounce` throws you back up) and stops its head on `ceils`; the third
+  person camera keeps 45 cm under a ceiling, clear of its beams.
 
 ### Per-frame code
 

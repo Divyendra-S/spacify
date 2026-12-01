@@ -284,23 +284,29 @@ export class Terrain {
           vec3 c = mix(root * 1.2, tip * 0.8, smoothstep(5.0, 44.0, dist));
           // the earth of the lanes: its edge ragged where the grass grows over it, and darker there (damp, and in the
           // grass's shade); pebbles, dark and pale, trodden into it
-          float er = smoothstep(0.32, 0.68, gk.r + (aNoise(xz * 1.9 + 3.0) - 0.5) * 0.42 + (aNoise(xz * 5.3) - 0.5) * 0.2);
-          vec3 earth = uEarth * (0.82 + 0.36 * smoothstep(0.3, 0.7, aNoise(xz * 1.3))) * (0.9 + 0.1 * aNoise(xz * 7.0));
-          float pb = aNoise(xz * 15.0 + 17.0), near = 1.0 - smoothstep(6.0, 22.0, dist);
-          earth *= (1.0 - 0.2 * smoothstep(0.8, 0.86, pb) * near) * (1.0 + 0.14 * smoothstep(0.1, 0.05, pb) * near);
-          earth *= 1.0 - 0.32 * (1.0 - smoothstep(0.0, 0.45, er)) * step(0.02, er);
-          c = mix(c, earth, er);
-          // flagstones, each its own shade, none square with the next; moss in some of the joints
+          // (only where there's a lane: its ragged edge reaches 0.31 past the map's own, so under 0.01 there's none)
+          if (gk.r > 0.01) {
+            float er = smoothstep(0.32, 0.68, gk.r + (aNoise(xz * 1.9 + 3.0) - 0.5) * 0.42 + (aNoise(xz * 5.3) - 0.5) * 0.2);
+            vec3 earth = uEarth * (0.82 + 0.36 * smoothstep(0.3, 0.7, aNoise(xz * 1.3))) * (0.9 + 0.1 * aNoise(xz * 7.0));
+            float pb = aNoise(xz * 15.0 + 17.0), near = 1.0 - smoothstep(6.0, 22.0, dist);
+            earth *= (1.0 - 0.2 * smoothstep(0.8, 0.86, pb) * near) * (1.0 + 0.14 * smoothstep(0.1, 0.05, pb) * near);
+            earth *= 1.0 - 0.32 * (1.0 - smoothstep(0.0, 0.45, er)) * step(0.02, er);
+            c = mix(c, earth, er);
+          }
+          // flagstones, each its own shade, none square with the next; moss in some of the joints (the joints' width
+          // on screen is taken before the branch: derivatives need every pixel of a quad)
           vec2 fc = xz / 0.95;
           float row = floor(fc.y);
           fc.x += 0.5 * mod(row, 2.0) + 0.37 * fract(sin(row * 127.1 + 3.0) * 43758.5453);
-          vec2 ff = fract(fc);
           float fw = fwidth(fc.x);
-          float joint = min(min(ff.x, 1.0 - ff.x), min(ff.y, 1.0 - ff.y)) * 0.95;
-          vec3 pave = vec3(0.4, 0.37, 0.33) * (0.8 + 0.34 * aHash(floor(fc) + 7.0)) * (0.94 + 0.1 * smoothstep(0.3, 0.7, aNoise(xz * 2.1)));
-          pave *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.045 + fw, joint)) * (1.0 - smoothstep(0.05, 0.15, fw));
-          pave = mix(pave, mix(uG4, uG2, 0.6) * 0.75, (1.0 - smoothstep(0.0, 0.03, joint)) * smoothstep(0.45, 0.6, aNoise(xz * 0.9 + 5.0)) * 0.8 * (1.0 - smoothstep(0.05, 0.15, fw)));
-          c = mix(c, pave, gk.g);
+          if (gk.g > 0.0) {
+            vec2 ff = fract(fc);
+            float joint = min(min(ff.x, 1.0 - ff.x), min(ff.y, 1.0 - ff.y)) * 0.95;
+            vec3 pave = vec3(0.4, 0.37, 0.33) * (0.8 + 0.34 * aHash(floor(fc) + 7.0)) * (0.94 + 0.1 * smoothstep(0.3, 0.7, aNoise(xz * 2.1)));
+            pave *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.045 + fw, joint)) * (1.0 - smoothstep(0.05, 0.15, fw));
+            pave = mix(pave, mix(uG4, uG2, 0.6) * 0.75, (1.0 - smoothstep(0.0, 0.03, joint)) * smoothstep(0.45, 0.6, aNoise(xz * 0.9 + 5.0)) * 0.8 * (1.0 - smoothstep(0.05, 0.15, fw)));
+            c = mix(c, pave, gk.g);
+          }
           vec3 up = normalize(uRot * vDir);
           float sun = smoothstep(-0.1, 0.55, dot(n, uSun)) * smoothstep(-0.03, 0.08, dot(up, uSun)) * uSunI;
           if (sun > 0.0) sun *= sunShadow(p, n) * cloudShade(xz);

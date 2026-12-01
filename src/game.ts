@@ -10,7 +10,9 @@ import { GEAR_H, HATCH } from './ship'
 import { HAB, PAD } from './base/layout'
 import { baseLight } from './render/lit'
 import type { Disc } from './base/cistern'
-import type { WalkInput, WalkWorld } from './people/walker'
+import type { Level, WalkInput, WalkWorld } from './people/walker'
+import type { HomeAction } from './city/homes'
+import type { Target } from './city/play'
 import { Hud, duration, km, mps } from './ui/hud'
 import { Perf } from './perf'
 import { SAVE_VERSION, load, save, type SaveData } from './save/save'
@@ -45,6 +47,7 @@ const _c = new THREE.Vector3()
 const _d = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _m = new THREE.Matrix4()
+const _view = new THREE.Frustum()
 const drag = new THREE.Vector3()
 const shown = new THREE.Vector3()
 const frameVel = new THREE.Vector3()
@@ -83,6 +86,36 @@ export function startGame(w: World) {
   }
   const shipDiscs: Disc[] = [0, 1, 2].map(() => ({ x: 0, z: 0, r: 1.25, y0: 0, y1: 0 }))
   const walkWorld: WalkWorld = { g: VESK.gravity, groundY, cistern, extra: [], boxes: w.townBoxes, more: w.townDiscs, rocks: w.boulders, pressurised: false, ring: { x: w.townPos.x, z: w.townPos.z, r: DOME.r, w: 0.75, gaps: GATES.map(g => g.a), gap: GATE.half - 0.35 } }
+  // the old town's houses, the things in it to throw about, its fireworks (city/homes.ts, city/play.ts, fx/fireworks.ts):
+  // they work in the town's frame
+  const { homes, play, fireworks } = w
+  // everything drawn that's outside a house's rooms (for the culling at the end of the frame): all but the room, the
+  // doors, the loose things and you
+  const outside: THREE.Object3D[] = [], hidden: THREE.Object3D[] = [], doorway = new THREE.Frustum()
+  const indoorsToo = new Set<THREE.Object3D>([homes.room, homes.doors, play.group, w.walker.suit.group])
+  const collect = (o: THREE.Object3D) => {
+    if (indoorsToo.has(o)) return
+    const r = o as THREE.Mesh & THREE.Points & THREE.Line & THREE.Sprite
+    if (r.isMesh || r.isPoints || r.isLine || r.isSprite) outside.push(o)
+    for (const c of o.children) collect(c)
+  }
+  collect(scene)
+  const townQInv = w.townQuat.clone().invert()
+  const toTown = (p: THREE.Vector3, out: THREE.Vector3) => out.copy(p).sub(w.townPos).applyQuaternion(townQInv)
+  const townLevels: Level[] = []
+  walkWorld.house = homes.boxes
+  walkWorld.ceils = homes.ceils
+  walkWorld.levels = townLevels
+  const _tf = new THREE.Vector3() // your feet, the town's frame
+  const _te = new THREE.Vector3() // your eye
+  const _tv = new THREE.Vector3() // your velocity
+  const _tl = new THREE.Vector3() // where you look
+  const _tw = new THREE.Vector3() // which way you face
+  const _th = new THREE.Vector3() // where what you carry is held
+  const _tr = new THREE.Vector3()
+  let throwNow = false
+  let sleepT = -1 // s into a sleep (-1: awake)
+  let slept = false
 
   // ---- state
   let where: Where = 'tour'
@@ -176,7 +209,6 @@ export function startGame(w: World) {
     walkWorld.extra = shipDiscs
     _b.y = groundY(_b.x, _b.y + 2, _b.z)
     walker.place(_b, Math.atan2(_d.x, _d.z))
-    walker.firstPerson = true
     where = 'foot'
     walker.suit.group.visible = true
     once('outside', () =>
@@ -411,7 +443,7 @@ export function startGame(w: World) {
   const controls = new Controls(renderer.domElement)
   const keys = controls.keys
   const look = { x: 0, y: 0 }
-  const walkInput: WalkInput = { fwd: 0, right: 0, fast: false, slow: false, jump: false, look: new THREE.Vector2() }
+  const walkInput: WalkInput = { fwd: 0, right: 0, fast: false, slow: false, jump: false, hold: false, look: new THREE.Vector2() }
   const input: Input = { spin: new THREE.Vector3(), fwd: 0, right: 0, up: 0, yaw: 0, fast: false }
   const idle: Input = { spin: new THREE.Vector3(), fwd: 0, right: 0, up: 0, yaw: 0, fast: false }
   const k = (c: string) => (keys.has(c) ? 1 : 0)
@@ -426,6 +458,17 @@ export function startGame(w: World) {
   walker.onStep = st => sound.step(loc === 'outside', st)
   walker.onLand = v => sound.land(v * 0.6)
   walker.onJump = () => sound.jump()
+  walker.onBounce = (v, k) => sound.boing(v, k < 0.9)
+  // (sounds under the dome carry through its air; outside it there's none)
+  const ear = (p: THREE.Vector3, r: number) => domeIn * r / (r + p.distanceTo(_te))
+  play.onHit = v => sound.thud(v)
+  play.onGoal = (x, z) => {
+    sound.cheer()
+    fireworks.salute(x, w.town.ground(x, z) + 0.5, z)
+    hud.say('', 'GOAL! (The ball comes back to the spot. The cart in the square has more fireworks.)', 5)
+  }
+  fireworks.onLaunch = p => sound.whoosh(ear(p, 40))
+  fireworks.onBurst = (p, size, crackle) => sound.boom(p.distanceTo(_te) / 343, ear(p, 70) * (0.6 + 0.4 * size), crackle)
   pauseEl.addEventListener('click', () => controls.lock())
 
   const interact = () => {
@@ -441,6 +484,7 @@ export function startGame(w: World) {
       sound.door()
       once('airlock', () => hud.say('WREN', 'Cycling. About ten seconds: one door shuts, the pumps match the pressure, the other opens.', 6))
     } else if (act === 'lift') cistern.callLift()
+    else if (act === 'town') useTown()
     else if (act === 'wren') {
       if (step === 'wren') {
         hud.say('WREN', "Welcome to the Cistern. I keep the air, the water and the books down here, and I'll always tell you when I can't do something.", 8)
@@ -458,8 +502,48 @@ export function startGame(w: World) {
     }
   }
 
+  // what E does in the old town: put down what you carry; work a house's door, lights, radio or stove, or sleep in its
+  // bed; pick something up; set off the fireworks
+  const townAct = { kind: 'drop' as 'drop' | 'grab' | 'home' | 'fireworks', label: '' }
+  let homeAct: HomeAction | null = null
+  let grabT: Target | null = null
+  const townAction = () => {
+    if (Math.hypot(walker.pos.x - w.townPos.x, walker.pos.z - w.townPos.z) > 260 || sleepT >= 0) return null
+    if (play.held) return (townAct.kind = 'drop'), (townAct.label = 'put it down &nbsp;·&nbsp; click: throw it'), townAct
+    toTown(walker.pos, _tf)
+    _tw.set(-Math.sin(walker.camYaw), 0, -Math.cos(walker.camYaw)).applyQuaternion(townQInv)
+    camera.getWorldDirection(_tl).applyQuaternion(baseQuatWorld(_q).invert()).applyQuaternion(townQInv)
+    _te.copy(_tf).y += 1.6
+    homeAct = homes.action(_tf, _tw.x, _tw.z)
+    grabT = play.aim(_tf, _te, _tl)
+    if (homeAct && (!grabT || homeAct.d < grabT.d * 0.7)) return (townAct.kind = 'home'), (townAct.label = homeAct.label), townAct
+    if (grabT) return (townAct.kind = 'grab'), (townAct.label = grabT.label), townAct
+    if (_tf.distanceTo(play.launcher) < 3) return (townAct.kind = 'fireworks'), (townAct.label = fireworks.showing > 0 ? 'the show is on: look up' : 'light the fireworks'), townAct
+    return null
+  }
+  const useTown = () => {
+    if (!townAction()) return
+    const k = townAct.kind
+    if (k === 'drop') play.drop(), sound.thud(2, true)
+    else if (k === 'grab' && grabT) play.grab(grabT), sound.thud(1.5, true)
+    else if (k === 'fireworks' && fireworks.showing <= 0) {
+      fireworks.show(play.launcher.x, play.launcher.y + 0.4, play.launcher.z)
+      hud.say('', 'Fuse lit. Stand back and look up.', 4)
+    } else if (k === 'home' && homeAct) {
+      const h = homeAct.kind
+      if (h === 'bed') {
+        sleepT = 0
+        hud.say('', 'You lie down. A Vesk day is eight Earth days long: you sleep through half of it.', 5)
+      } else {
+        if (h === 'door') sound.creak(homes.doorOpen(homes.active) < 0.5)
+        else sound.click()
+        homes.use(h)
+      }
+    }
+  }
+
   // what E would do here, on foot
-  const action = (): 'board' | 'outer' | 'inner' | 'lift' | 'wren' | 'recorder' | undefined => {
+  const action = (): 'board' | 'outer' | 'inner' | 'lift' | 'wren' | 'recorder' | 'town' | undefined => {
     const p = walker.pos
     if (step === 'kestrel' && Math.hypot(p.x - WRECK.x, p.z - WRECK.z) < 6 && Math.abs(p.y - WRECK.y) < 5) return 'recorder'
     if (pilot.mode === 'landed') {
@@ -471,7 +555,7 @@ export function startGame(w: World) {
     if (loc === 'hab' && p.x < HAB.lock + 2.2) return 'inner'
     if (loc === 'lift' || (loc === 'hab' && p.x > HAB.liftX - 1.8) || (loc === 'cave' && Math.hypot(p.x - 48.6, p.z) < 3.5)) return 'lift'
     if (loc === 'cave' && Math.hypot(p.x - 43.5, p.z - 4.5) < 2.6) return 'wren'
-    return undefined
+    return townAction() ? 'town' : undefined
   }
 
   addEventListener('keydown', e => {
@@ -487,7 +571,7 @@ export function startGame(w: World) {
       if (e.code === 'Enter' && saved) restore(saved)
     }
     if (e.code === 'KeyE') interact()
-    if (e.code === 'KeyV') where === 'foot' ? (walker.firstPerson = !walker.firstPerson) : director.cut()
+    if (e.code === 'KeyV') where === 'foot' ? walker.toggleView() : director.cut()
     if (e.code === 'KeyH') document.body.classList.toggle('clean')
     if (e.code === 'KeyN') sound.toggleMute()
     if (e.code === 'KeyM' && where !== 'tour') map.toggle(), drawMap()
@@ -517,7 +601,11 @@ export function startGame(w: World) {
       }
     }
   })
-  renderer.domElement.addEventListener('click', () => where !== 'tour' && controls.lock())
+  renderer.domElement.addEventListener('click', () => {
+    if (where === 'tour') return
+    if (where === 'foot' && controls.locked) throwNow = true // (throw what you carry, or kick a ball at your feet)
+    controls.lock()
+  })
 
   // console helpers (AGENTS.md): view(from, at) freezes the camera at world positions; closeup([x, y, z]) pauses with
   // the camera at that offset from the lead ship
@@ -569,6 +657,30 @@ export function startGame(w: World) {
     map.draw(d, performance.now() / 1000)
   }
 
+  // ---- the old town's houses, loose things and fireworks, each frame you're on foot near it (after the matrices)
+  const townPlay = (dt: number) => {
+    toTown(walker.pos, _tf)
+    _te.copy(_tf).y += 1.6
+    homes.update(dt, _tf, airUniforms.uDay.value)
+    // (the walker's floors: the house you're at and the trampolines; it reads them next frame)
+    townLevels.length = 0
+    for (const l of homes.levels) townLevels.push(l)
+    for (const l of play.walkLevels) townLevels.push(l)
+    _tv.copy(walker.vel).applyQuaternion(townQInv)
+    _tw.set(-Math.sin(walker.yaw), 0, -Math.cos(walker.yaw)).applyQuaternion(townQInv)
+    _th.copy(_tf).addScaledVector(_tw, 0.7).y += 1.05
+    play.update(dt, _tf, _tv, _th, Math.atan2(-_tw.x, -_tw.z))
+    if (throwNow) {
+      throwNow = false
+      camera.getWorldDirection(_tl).applyQuaternion(baseQuatWorld(_q).invert()).applyQuaternion(townQInv)
+      const held = !!play.held
+      if (play.throw(_tl, _tv, _tf)) held ? sound.thud(3, true) : sound.kick(8)
+    }
+    // the radio, if one's on: loud in its room, muffled through the walls
+    const rp = homes.radioPos(_tr)
+    sound.radio(rp ? domeIn * (homes.inside ? 1 : 0.2 + 0.4 * homes.doorOpen(homes.active)) * 3 / (3 + rp.distanceTo(_te)) : 0)
+  }
+
   // ---- the HUD's slow parts (10 Hz)
   let hudT = 0
   let helpKey = ''
@@ -576,7 +688,7 @@ export function startGame(w: World) {
     const k = (s: string) => s.split(' ').map(x => `<kbd>${x}</kbd>`).join('')
     if (where === 'tour') return ['tour', `<div>${k('H')}hide all this &nbsp;${k('V')}next camera &nbsp;${k('P')}performance</div>`]
     if (where === 'foot')
-      return ['foot', `<div>${k('W A S D')}walk &nbsp;${k('⇧')}run &nbsp;${k('Space')}jump &nbsp;${k('E')}use</div><div>${k('V')}first / third person &nbsp;${k('M')}map &nbsp;${k('[ ]')}mouse speed &nbsp;${k('Esc')}free the mouse</div>`]
+      return ['foot', `<div>${k('W A S D')}walk &nbsp;${k('⇧')}run &nbsp;${k('Space')}jump (hold on a trampoline: higher) &nbsp;${k('E')}use · pick up &nbsp;click: throw · kick</div><div>${k('V')}first / third person &nbsp;${k('M')}map &nbsp;${k('[ ]')}mouse speed &nbsp;${k('Esc')}free the mouse</div>`]
     const m = pilot.mode
     if (m === 'landed') return ['landed', `<div>${k('Space')}lift off &nbsp;${k('E')}step out &nbsp;${k(', .')}time warp</div><div>${k('V')}camera &nbsp;${k('H')}hide HUD</div>`]
     if (m === 'hover')
@@ -628,7 +740,7 @@ export function startGame(w: World) {
     hud.text('clock', `${dateText(clock.t)} · Cistern sun ${el >= 0 ? '+' : ''}${el.toFixed(0)}°`)
     // what E does
     const act = where === 'foot' ? action() : where === 'ship' && pilot.mode === 'landed' ? 'exit' : undefined
-    const label = { board: 'board the ship', outer: 'cycle the airlock (out)', inner: 'cycle the airlock (in)', lift: cistern.liftMoving ? 'lift moving…' : 'ride the lift', wren: 'talk to WREN', exit: 'step out', recorder: "pull KESTREL's recorder" }
+    const label = { board: 'board the ship', outer: 'cycle the airlock (out)', inner: 'cycle the airlock (in)', lift: cistern.liftMoving ? 'lift moving…' : 'ride the lift', wren: 'talk to WREN', exit: 'step out', recorder: "pull KESTREL's recorder", town: townAct.label }
     hud.html('prompt', act ? `<kbd>E</kbd>${label[act]}` : '')
     // the perf overlay
     if (document.body.classList.contains('perf')) {
@@ -858,6 +970,18 @@ export function startGame(w: World) {
     clock.dt = dtSim
     clock.real = dtReal
     clock.t += dtSim
+    if (sleepT >= 0) {
+      sleepT += dtReal
+      if (sleepT > 1.4 && !slept) {
+        slept = true
+        clock.t += 4.2 * 86400 // (Vesk's days and nights are about four Earth days each: units.ts)
+      }
+      if (sleepT > 3.4) {
+        sleepT = -1
+        slept = false
+        hud.say('', airUniforms.uDay.value > 0.5 ? 'You wake. Morning over Vesk Station.' : 'You wake. Night has come to Vesk Station: the windows are lit.', 5)
+      }
+    }
     updateSystem(clock.t)
     glintAt(clock.t, glintPos)
     w.glint.position.copy(glintPos)
@@ -939,11 +1063,13 @@ export function startGame(w: World) {
       walkInput.fwd = k('KeyW') - k('KeyS') + k('ArrowUp') - k('ArrowDown')
       walkInput.right = k('KeyD') - k('KeyA') + k('ArrowRight') - k('ArrowLeft')
       walkInput.fast = controls.shift
+      walkInput.hold = k('Space') > 0
       walkInput.slow = k('KeyC') > 0
       walkInput.look.x += look.x
       walkInput.look.y += look.y
       loc = cistern.where(walker.pos)
-      walkWorld.pressurised = loc === 'hab' || loc === 'lift' || loc === 'cave' || (loc === 'lock' && cistern.pressure > 90)
+      walkWorld.pressurised = loc === 'hab' || loc === 'lift' || loc === 'cave' || (loc === 'lock' && cistern.pressure > 90) || homes.inside
+      if (sleepT >= 0) walkInput.fwd = walkInput.right = 0
       walker.update(walkInput, dtReal, walkWorld)
       if (step === 'town' && Math.hypot(walker.pos.x - w.townPos.x, walker.pos.z - w.townPos.z) < 48) {
         hud.say('VARGA', "Welcome to Vesk Station. Forty years old, two thousand people, and the shielding's failing a little more every year. That's why we're digging the Cistern.", 10)
@@ -989,7 +1115,7 @@ export function startGame(w: World) {
     // -- the camera, in world coordinates (float64)
     const enclosed = where === 'foot' && (loc === 'hab' || loc === 'cave' || loc === 'lift' || (loc === 'lock' && cistern.outer.open < 0.05))
     if (where === 'foot') {
-      walker.camera(_a, camQuat)
+      walker.camera(_a, camQuat, dtReal)
       if (!walker.firstPerson && loc === 'outside') _a.y = Math.max(_a.y, groundY(_a.x, _a.y + 3, _a.z) + 0.4)
       baseToWorld(_a, camWorld)
       camQuat.premultiply(baseQuatWorld(_q))
@@ -1019,7 +1145,7 @@ export function startGame(w: World) {
     }
     camera.position.set(0, 0, 0)
     root.position.copy(camWorld).negate()
-    const fov = where === 'foot' ? (walker.firstPerson ? 75 : 62) : 62 + pilot.boost * 16
+    const fov = where === 'foot' ? (walker.firstPerson ? 75 : 62) + walker.kick * 7 : 62 + pilot.boost * 16
     if (Math.abs(camera.fov - fov) > 0.01) (camera.fov += (fov - camera.fov) * (1 - Math.exp(-dtReal * 4))), camera.updateProjectionMatrix()
 
     // -- the world, now the camera's where it is
@@ -1037,6 +1163,9 @@ export function startGame(w: World) {
     w.town.group.visible = !enclosed && _b.lengthSq() < 60e3 * 60e3
     w.town.update(time, dtReal)
     domeIn = updateAir(w.town.group, w.town.group.visible && nearBase && realm === 'home', time)
+    if (where === 'foot' && w.town.group.visible && nearBase && realm === 'home') townPlay(dtReal)
+    else sound.radio(0)
+    fireworks.update(dtReal)
     {
       // the dome's sky and its grass only from under it (from outside, through the glass, you see the town)
       const e = airUniforms.uEye.value, near = airUniforms.uDomeOn.value > 0 && Math.hypot(e.x, e.z) < DOME.r + 40 && e.y < 160
@@ -1067,7 +1196,8 @@ export function startGame(w: World) {
     w.boulders.update(_bld, realm === 'home' && !enclosed && Math.hypot(_bld.x, _bld.z) < 6000 && _bld.y < 800, groundY)
     planet.update(system.aureliaSpin, system.cloudSpin, camera, S)
     rocks.update(dtReal, clock.t)
-    cistern.lamps.update(nearBase)
+    _view.setFromProjectionMatrix(_m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGLCoordinateSystem, camera.reversedDepth)
+    cistern.lamps.update(nearBase, _view, domeIn > 0.999 ? 1 : -1)
 
     // -- light
     const tu = terrain.uniforms
@@ -1102,10 +1232,14 @@ export function startGame(w: World) {
     // Your eyes (or the visor's camera): standing in shade they open up over a second or two. And by day on the
     // surface, exposed for sunlit ground, the sky is black: the stars and the Milky Way are far too faint to show.
     // (under the dome there's a sky to light the shade: no need)
-    const wantExp = where === 'foot' && !enclosed && loc === 'outside' && shaded && domeIn < 0.5 ? 1.3 : 1
+    // (and in a house's rooms, lit only through their windows, they open up too)
+    const wantExp = where === 'foot' && !enclosed && loc === 'outside' && shaded && domeIn < 0.5 ? 1.3 : homes.inside && where === 'foot' ? 1.5 : 1
     exposure += (wantExp - exposure) * (1 - Math.exp(-dtReal * 1.4))
-    finish.uniforms.toneMappingExposure.value = exposure
+    // (asleep: the eyes close, and open again on another time of day)
+    const lids = sleepT < 0 ? 1 : sleepT < 1.2 ? 1 - sleepT / 1.2 : sleepT < 2 ? 0 : Math.min(1, (sleepT - 2) / 1.4)
+    finish.uniforms.toneMappingExposure.value = exposure * lids * lids
     finish.uniforms.uLook.value = domeIn
+    finish.uniforms.uIndoor.value = homes.inside && where === 'foot' ? 1 : 0
     // (under the dome light is in Small Magic's units times K: what glows there is K times as bright)
     bloom.threshold = 2.2 * (1 + (K - 1) * domeIn)
     const day = realm === 'home' ? sunUp(camWorld) * (1 - THREE.MathUtils.smoothstep(camWorld.distanceTo(vesk.pos) - VESK.radius, 3000, 40000)) : 0
@@ -1129,7 +1263,8 @@ export function startGame(w: World) {
     } else plume.update(dtReal, _a.set(0, 0, 0), UP, 0, 0, VESK.gravity)
 
     // the lens
-    sunSeen += (sunVisibility(enclosed || loc !== 'outside' || realm === 'cinder') - sunSeen) * (1 - Math.exp(-dtReal * 10))
+    // (in a house's room the sun's behind its walls: what comes through the windows is the room's own sunbeams)
+    sunSeen += (sunVisibility(enclosed || loc !== 'outside' || realm === 'cinder' || (homes.inside && where === 'foot')) - sunSeen) * (1 - Math.exp(-dtReal * 10))
     finish.uniforms.sun.value.set(sunAt.x * 0.5 + 0.5, sunAt.y * 0.5 + 0.5)
     finish.uniforms.sunSeen.value = sunSeen
     finish.uniforms.tDepth.value = composer.readBuffer.depthTexture
@@ -1142,7 +1277,14 @@ export function startGame(w: World) {
     renderer.info.reset()
     if (shadowsOn) w.shadows.render(renderer, scene, camWorld, _a.set(0, 0, -1).applyQuaternion(camera.quaternion))
     else w.shadows.off()
+    // In a house's room the outside is drawn only where its open doorway shows it, and not at all with the door shut
+    // (its windows are painted): it would all be hidden behind the room's walls, but its geometry costs as much as the
+    // room. (After the shadows, which still need it.)
+    const seen = where === 'foot' ? homes.outlook(doorway) : 0
+    if (seen) for (const o of outside) if (o.visible && (seen === 1 || (o.frustumCulled && !doorway.intersectsObject(o)))) (o.visible = false), hidden.push(o)
     composer.render(dtReal)
+    for (const o of hidden) o.visible = true
+    hidden.length = 0
 
     // -- sound (through the hull or the suit: there's no air outside)
     const inShip = where === 'ship'

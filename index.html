@@ -1,39 +1,68 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <link rel="icon" href="data:," />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Aurelia · space graphics test</title>
+    <title>Long Light</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #dfe8f2; font: 13px/1.4 ui-monospace, 'SF Mono', Menlo, monospace; }
       canvas { display: block; }
-      #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #000; z-index: 3; transition: opacity 1.2s; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #000; z-index: 4; transition: opacity 1.2s; }
       #loading div { letter-spacing: 0.3em; text-transform: uppercase; font-size: 12px; opacity: 0.8; }
       #loading.gone { opacity: 0; pointer-events: none; }
       .hud { position: fixed; z-index: 2; pointer-events: none; text-shadow: 0 1px 2px #000; transition: opacity 0.4s; }
+      .off { opacity: 0 !important; }
       #title { top: 22px; left: 26px; }
       #title b { display: block; font-size: 22px; letter-spacing: 0.42em; font-weight: 600; }
       #title span { letter-spacing: 0.2em; font-size: 11px; opacity: 0.65; text-transform: uppercase; }
       #stats { top: 22px; right: 26px; text-align: right; opacity: 0.7; font-size: 11px; }
-      #help { bottom: 22px; left: 26px; opacity: 0.7; font-size: 11px; line-height: 1.7; }
+      #clock { top: 40px; right: 26px; text-align: right; opacity: 0.85; font-size: 11px; letter-spacing: 0.08em; }
+      #readout { top: 86px; left: 26px; font-size: 12px; line-height: 1.75; white-space: pre; }
+      #help { bottom: 22px; left: 26px; opacity: 0.75; font-size: 11px; line-height: 1.75; }
       #help kbd { display: inline-block; min-width: 14px; padding: 0 5px; margin-right: 4px; border: 1px solid #ffffff55; border-radius: 3px; text-align: center; }
       #mode { bottom: 22px; right: 26px; text-align: right; letter-spacing: 0.25em; font-size: 11px; text-transform: uppercase; }
+      #msg { left: 50%; bottom: 13%; transform: translateX(-50%); max-width: 60ch; text-align: center; font-size: 14px; line-height: 1.5; background: #0008; padding: 6px 14px; border-radius: 4px; }
+      #msg b { color: #7fd8ff; font-weight: 600; letter-spacing: 0.15em; margin-right: 6px; }
+      #prompt { left: 50%; top: calc(50% + 46px); transform: translateX(-50%); font-size: 12px; letter-spacing: 0.12em; }
+      #prompt kbd { display: inline-block; padding: 0 6px; margin-right: 6px; border: 1px solid #ffffffaa; border-radius: 3px; }
+      #marker { left: 0; top: 0; display: none; }
+      #marker i { position: absolute; left: -7px; top: -7px; width: 12px; height: 12px; border: 1.5px solid #7fd8ff; transform: rotate(45deg); }
+      #marker span { position: absolute; left: 14px; top: -8px; font-size: 11px; color: #bfeaff; white-space: nowrap; }
+      #perf { top: 60px; right: 26px; font-size: 11px; white-space: pre; text-align: right; background: #000a; padding: 6px 10px; display: none; }
+      body.perf #perf { display: block; }
+      #start { left: 50%; bottom: 16%; transform: translateX(-50%); text-align: center; font-size: 12px; letter-spacing: 0.14em; line-height: 2.2; }
+      #start kbd { display: inline-block; padding: 0 6px; margin-right: 6px; border: 1px solid #ffffffaa; border-radius: 3px; }
       body.clean .hud { opacity: 0; }
+      #objective { top: 20px; left: 50%; transform: translateX(-50%); max-width: min(40vw, 600px); text-align: center; font-size: 13px; letter-spacing: 0.05em; background: #0007; padding: 6px 16px; border-radius: 4px; border-left: 2px solid #ffb347; }
+      #objective:empty { display: none; }
+      #objective b { color: #ffb347; letter-spacing: 0.2em; font-size: 10px; margin-right: 10px; font-weight: 600; }
+      #objective span { margin-left: 14px; opacity: 0.75; font-size: 11px; color: #bfeaff; }
+      #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; }
+      #pause { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; text-align: center; background: #000a; border: 1px solid #ffffff33; border-radius: 6px; padding: 18px 30px; letter-spacing: 0.2em; font-size: 13px; text-transform: uppercase; z-index: 3; }
+      #pause.off { pointer-events: none; }
+      #pause small { display: block; margin-top: 8px; letter-spacing: 0.08em; text-transform: none; opacity: 0.7; font-size: 11px; }
       #reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; border: 1px solid #ffffff66; z-index: 2; pointer-events: none; display: none; }
       body.manual #reticle { display: block; }
     </style>
   </head>
   <body>
     <div id="loading"><div id="loadtext">Forming the Aurelia system…</div></div>
-    <div class="hud" id="title"><b>AURELIA</b><span>a space graphics test · three.js in the browser</span></div>
+    <div class="hud" id="title"><b>LONG LIGHT</b><span>the Aurelia system · 412 AL</span></div>
     <div class="hud" id="stats"></div>
-    <div class="hud" id="help">
-      <div><kbd>F</kbd>fly it yourself / back to the tour</div>
-      <div><kbd>mouse</kbd>steer &nbsp;<kbd>A</kbd><kbd>D</kbd>roll &nbsp;<kbd>W</kbd><kbd>S</kbd>throttle &nbsp;<kbd>⇧</kbd>boost</div>
-      <div><kbd>V</kbd>next camera &nbsp;<kbd>H</kbd>hide all this</div>
-    </div>
+    <div class="hud" id="clock"></div>
+    <div class="hud" id="readout"></div>
+    <div class="hud" id="help"></div>
     <div class="hud" id="mode"></div>
+    <div class="hud off" id="msg"></div>
+    <div class="hud" id="prompt"></div>
+    <div class="hud" id="marker"><i></i><span id="marklabel"></span></div>
+    <div class="hud" id="perf"></div>
+    <div class="hud" id="objective"></div>
+    <div class="hud" id="start"></div>
+    <div class="hud off" id="pause">Click to play<small>the mouse looks and steers · Esc frees it</small></div>
     <div id="reticle"></div>
+    <div id="flash"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

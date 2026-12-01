@@ -1,0 +1,299 @@
+// Sound for LONG LIGHT. Everything is synthesized with the Web Audio API: no files, no dependencies.
+//
+// The vacuum rule: space carries no sound. You hear only what reaches you through something solid or through the
+// air you carry: the engines as rumble through the hull, footsteps as thuds through the suit and your body, the
+// suit's fan and your breath, the radio. So the mix is low, muffled and quiet, and nothing is shrill.
+//
+// Continuous layers (engine, suit, hiss, hum) are persistent nodes built once in start(). Their per-frame calls only
+// nudge AudioParams with setTargetAtTime, and only when a value has moved, so they cost a few comparisons. One-shots
+// build a few short-lived nodes, which is fine because they're rare. Before start() every call is a no-op.
+
+const MASTER = 0.5
+const TC = 0.08 // smoothing time constant for the continuous layers, seconds
+const CHIME = [1, 1.259921, 1.498307] // root, major third, fifth
+const PAD = [110, 164.81, 220, 277.18, 329.63, 493.88] // A major add9, spread wide
+
+/** Clamp to 0..1; NaN becomes 0 (a NaN target would throw). */
+const clamp01 = (x: number): number => (x > 0 ? (x < 1 ? x : 1) : 0)
+
+/** An AudioParam that remembers its last target, so calling it every frame is cheap. */
+class Knob {
+  constructor(private readonly ctx: AudioContext, private readonly p: AudioParam, private v = p.value) {}
+  set(v: number, tc = TC): void {
+    if (v === this.v || (v !== 0 && Math.abs(v - this.v) <= 0.005 * Math.max(1, Math.abs(v)))) return
+    this.v = v
+    this.p.setTargetAtTime(v, this.ctx.currentTime, tc)
+  }
+}
+
+/** Builds the continuous layers once: every node here lives for the whole session. */
+function layers(ctx: AudioContext, master: AudioNode, src: AudioNode) {
+  const bq = (type: BiquadFilterType, frequency: number, Q: number, input?: AudioNode): BiquadFilterNode => {
+    const n = new BiquadFilterNode(ctx, { type, frequency, Q })
+    input?.connect(n)
+    return n
+  }
+  const out = (input: AudioNode, v = 0, to: AudioNode = master): GainNode => {
+    const g = new GainNode(ctx, { gain: v })
+    input.connect(g).connect(to)
+    return g
+  }
+  const osc = (type: OscillatorType, frequency: number, detune: number, to: AudioNode, level = 1): Knob => {
+    const o = new OscillatorNode(ctx, { type, frequency, detune })
+    out(o, level, to)
+    o.start()
+    return new Knob(ctx, o.frequency)
+  }
+  const k = (p: AudioParam): Knob => new Knob(ctx, p)
+
+  // Engine, heard through the hull: rumble (lowpassed noise), hum (two detuned saws), the belly hover jets
+  // (band-passed noise, breathier) and the afterburner's roar.
+  const rumble = bq('lowpass', 80, 0.7, src)
+  const humLp = bq('lowpass', 150, 0.7)
+  const hover = bq('bandpass', 520, 0.9, src)
+  const boost = bq('lowpass', 300, 0.8, src)
+  // The suit's fan, your breath, the airlock's pumps and the lift motor.
+  const fan = bq('lowpass', 1400, 0.5, bq('highpass', 250, 0.5, src))
+  const breath = bq('bandpass', 450, 1.4, src)
+  const hiss = bq('bandpass', 600, 0.7, src)
+  const motor = new GainNode(ctx)
+  return {
+    rumble: k(out(rumble).gain), rumbleF: k(rumble.frequency),
+    hum1: osc('sawtooth', 34, 0, humLp), hum2: osc('sawtooth', 34, 14, humLp), humG: k(out(humLp).gain),
+    hoverG: k(out(hover).gain), hoverF: k(hover.frequency),
+    boostG: k(out(boost).gain), boostF: k(boost.frequency),
+    fanG: k(out(fan).gain),
+    breathG: k(out(breath).gain), breathF: k(breath.frequency),
+    hissG: k(out(hiss).gain), hissF: k(hiss.frequency),
+    motor1: osc('sine', 52, 0, motor), motor2: osc('triangle', 104, 0, motor, 0.5), motorG: k(out(motor).gain),
+  }
+}
+
+class Sound {
+  muted = false
+  private ctx: AudioContext | null = null
+  private master!: GainNode
+  private noise!: AudioBuffer
+  private k!: ReturnType<typeof layers>
+  private breath = 0 // breathing phase, 0..1
+  private lastT = 0
+
+  start(): void {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => undefined)
+      return
+    }
+    if (typeof AudioContext === 'undefined') return
+    let ctx: AudioContext
+    try {
+      ctx = new AudioContext()
+    } catch {
+      return
+    }
+    const master = new GainNode(ctx, { gain: this.muted ? 0 : MASTER })
+    // A gentle compressor as a safety net, so stacked sounds never clip.
+    master.connect(new DynamicsCompressorNode(ctx, { threshold: -12, ratio: 4 })).connect(ctx.destination)
+    const sr = ctx.sampleRate, noise = ctx.createBuffer(1, sr * 2, sr), d = noise.getChannelData(0)
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
+    const src = new AudioBufferSourceNode(ctx, { buffer: noise, loop: true })
+    src.start()
+
+    this.k = layers(ctx, master, src)
+    this.master = master
+    this.noise = noise
+    this.lastT = ctx.currentTime
+    this.ctx = ctx
+    if (ctx.state === 'suspended') ctx.resume().catch(() => undefined)
+  }
+
+  toggleMute(): void {
+    this.muted = !this.muted
+    if (this.ctx) this.master.gain.setTargetAtTime(this.muted ? 0 : MASTER, this.ctx.currentTime, 0.1)
+  }
+
+  // ---- Continuous layers: call every frame ----
+
+  engine(main: number, hover: number, boost: number): void {
+    if (!this.ctx) return
+    const k = this.k, m = Math.pow(clamp01(main / 1.6), 0.6), h = clamp01(hover), b = clamp01(boost)
+    const f = 34 * (1 + 0.3 * m + 0.15 * b)
+    k.rumble.set(5 * m)
+    k.rumbleF.set(80 + 140 * m + 120 * b)
+    k.hum1.set(f)
+    k.hum2.set(f)
+    k.humG.set(0.06 * m + 0.03 * b)
+    k.hoverG.set(h)
+    k.hoverF.set(520 + 260 * h)
+    k.boostG.set(2.4 * b)
+    k.boostF.set(300 + 400 * b)
+  }
+
+  suit(on: boolean, exertion: number): void {
+    if (!this.ctx) return
+    const k = this.k, now = this.ctx.currentTime
+    let dt = now - this.lastT
+    this.lastT = now
+    if (!on) {
+      k.fanG.set(0)
+      k.breathG.set(0)
+      return
+    }
+    if (dt < 0 || dt > 0.25) dt = 0 // a pause or a hidden tab shouldn't skip breaths
+    const e = clamp01(exertion)
+    const p = (this.breath = (this.breath + dt * (0.22 + 0.33 * e)) % 1)
+    // Inhale over the first 40% of a breath, a softer exhale over the next 45%, then a pause.
+    const env = p < 0.4 ? Math.sin((p / 0.4) * Math.PI) : p < 0.85 ? 0.7 * Math.sin(((p - 0.4) / 0.45) * Math.PI) : 0
+    k.fanG.set(0.08)
+    k.breathG.set(env * (0.3 + 0.6 * e), 0.05)
+    k.breathF.set(p < 0.4 ? 620 : 420, 0.15)
+  }
+
+  hiss(level: number): void {
+    if (!this.ctx) return
+    const l = clamp01(level)
+    this.k.hissG.set(0.6 * l)
+    this.k.hissF.set(600 + 500 * l)
+  }
+
+  hum(level: number): void {
+    if (!this.ctx) return
+    const l = clamp01(level), f = 52 + 6 * l
+    this.k.motorG.set(0.12 * l)
+    this.k.motor1.set(f)
+    this.k.motor2.set(2 * f)
+  }
+
+  // ---- One-shots ----
+
+  step(outside: boolean, strength: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, s = 0.3 + 0.7 * clamp01(strength), r = 0.92 + Math.random() * 0.16
+    if (outside) {
+      this.burst(t, 0.14, 'lowpass', 320 * r, 120, 0.7, 1.6 * s)
+      this.tone(t, 0.16, 'sine', 70 * r, 46, 0.22 * s)
+    } else {
+      this.burst(t, 0.08, 'bandpass', 1300 * r, 700, 1.6, 0.9 * s)
+      this.tone(t, 0.11, 'sine', 95 * r, 60, 0.16 * s)
+      this.tone(t, 0.06, 'triangle', 380 * r, 360 * r, 0.03 * s) // the grating rings, just
+    }
+  }
+
+  land(speed: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, v = clamp01(speed / 6)
+    this.tone(t, 0.3 + 0.3 * v, 'sine', 64, 34, 0.25 + 0.3 * v)
+    this.burst(t, 0.35 + 0.25 * v, 'lowpass', 260 + 300 * v, 70, 0.8, 2 + 3 * v)
+  }
+
+  jump(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.12, 'sine', 85, 55, 0.18)
+    this.burst(t, 0.1, 'lowpass', 400, 150, 0.7, 1)
+  }
+
+  blip(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.09, 'sine', 880, 880, 0.08, 0.004)
+    this.tone(t, 0.09, 'square', 880, 880, 0.012, 0.004, 1600)
+    this.tone(t + 0.13, 0.11, 'sine', 1320, 1320, 0.07, 0.004)
+    this.burst(t, 0.32, 'bandpass', 1800, 1500, 0.9, 0.12, 0.01) // static
+  }
+
+  chime(n = 0): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, up = Math.pow(2, Math.min(Math.max(n, 0), 7) / 12)
+    for (let i = 0; i < 3; i++) {
+      const f = 523.25 * up * CHIME[i], at = t + i * 0.075
+      this.tone(at, 0.45, 'sine', f, f, 0.07, 0.006)
+      this.tone(at, 0.25, 'triangle', 2 * f, 2 * f, 0.012, 0.006)
+    }
+  }
+
+  gate(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.4, 'bandpass', 500, 2200, 1.2, 0.9, 0.12)
+    this.tone(t + 0.05, 0.5, 'sine', 784, 784, 0.06, 0.01)
+    this.tone(t + 0.05, 0.35, 'sine', 1175, 1175, 0.025, 0.01)
+  }
+
+  door(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.85, 'sawtooth', 70, 140, 0.05, 0.06, 650, 0.55) // the servo whirr, gliding up
+    this.tone(t + 0.8, 0.2, 'sine', 70, 45, 0.18) // the clunk as it seats
+    this.burst(t + 0.8, 0.12, 'lowpass', 400, 120, 0.7, 1)
+  }
+
+  warn(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    for (let i = 0; i < 2; i++) this.tone(t + i * 0.26, 0.2, 'square', 98, 96, 0.05, 0.01, 520, 0.12)
+  }
+
+  boostKick(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.7, 'lowpass', 1400, 110, 1, 2.6, 0.02)
+    this.tone(t, 0.45, 'sine', 60, 34, 0.28, 0.01)
+  }
+
+  reveal(): void {
+    if (!this.ctx || this.muted) return
+    const ctx = this.ctx, t = ctx.currentTime
+    const f = new BiquadFilterNode(ctx, { type: 'lowpass', Q: 0.6 })
+    f.frequency.setValueAtTime(220, t)
+    f.frequency.exponentialRampToValueAtTime(1600, t + 2.6)
+    f.frequency.exponentialRampToValueAtTime(260, t + 5.5)
+    f.connect(this.env(t, 5.6, 0.035, 2.2, 0.8))
+    // Each note is a sine and a saw a few cents apart; their slow beating is the shimmer.
+    for (let i = 0; i < PAD.length * 2; i++) {
+      const j = i >> 1, saw = (i & 1) === 1, detune = (saw ? 1 : -1) * (4 + 2 * j)
+      const o = new OscillatorNode(ctx, { type: saw ? 'sawtooth' : 'sine', frequency: PAD[j], detune })
+      o.connect(f)
+      o.start(t)
+      o.stop(t + 5.7)
+    }
+  }
+
+  // ---- One-shot helpers ----
+
+  /** A gain into master: rises to `peak` in `atk`, holds for `hold`, then decays until t + dur. */
+  private env(t: number, dur: number, peak: number, atk: number, hold = 0): GainNode {
+    const g = new GainNode(this.ctx!, { gain: 0 }), p = Math.max(peak, 0.0002)
+    g.gain.setValueAtTime(0, t)
+    g.gain.linearRampToValueAtTime(p, t + atk)
+    if (hold > 0) g.gain.setValueAtTime(p, t + atk + hold)
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+    g.connect(this.master)
+    return g
+  }
+
+  /** Filtered noise from a random point in the shared buffer; the filter sweeps f0 → f1 over dur. */
+  private burst(t: number, dur: number, type: BiquadFilterType, f0: number, f1: number, Q: number, peak: number,
+    atk = 0.005): void {
+    const ctx = this.ctx!, s = new AudioBufferSourceNode(ctx, { buffer: this.noise, loop: true })
+    const f = new BiquadFilterNode(ctx, { type, Q })
+    f.frequency.setValueAtTime(f0, t)
+    f.frequency.exponentialRampToValueAtTime(f1, t + dur)
+    s.connect(f).connect(this.env(t, dur, peak, atk))
+    s.start(t, Math.random() * 1.9)
+    s.stop(t + dur + 0.05)
+  }
+
+  /** An oscillator gliding f0 → f1, lowpassed when lp > 0; `hold` sustains it before the decay. */
+  private tone(t: number, dur: number, type: OscillatorType, f0: number, f1: number, peak: number, atk = 0.005,
+    lp = 0, hold = 0): void {
+    const ctx = this.ctx!, o = new OscillatorNode(ctx, { type }), g = this.env(t, dur, peak, atk, hold)
+    o.frequency.setValueAtTime(f0, t)
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur)
+    if (lp > 0) o.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: lp })).connect(g)
+    else o.connect(g)
+    o.start(t)
+    o.stop(t + dur + 0.05)
+  }
+}
+
+export const sound = new Sound()

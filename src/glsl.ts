@@ -99,7 +99,8 @@ float craters(vec3 p, float chance) {
     float rad = 0.18 + 0.3 * o.x * o.x;
     float d = length(g + o - f) / rad;
     float bowl = d < 1.0 ? (d * d - 1.0) : 0.0;
-    float rim = exp(-pow((d - 1.0) * 3.5, 2.0)) * 0.3;
+    float rr = (d - 1.0) * 3.5; // (pow() of a negative number is undefined in GLSL)
+    float rim = exp(-rr * rr) * 0.3;
     h += bowl * 0.8 + rim;
   }
   return h;

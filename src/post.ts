@@ -1,10 +1,12 @@
 import * as THREE from 'three'
+import { K } from './city/air'
 import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js'
 import type { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 
-// The last pass, in one go: the lens (ghosts of the sun along a line through the middle, a streak across, a glare
-// when you look into it), tone mapping, a color grade, fringing toward the corners, vignette, grain.
+// The last pass, in one go: ambient occlusion (from the depth, near things only), the lens (ghosts of the sun along a
+// line through the middle, a streak across, a glare when you look into it), tone mapping, a color grade, fringing
+// toward the corners, vignette, grain.
 export function finishPass(exposure: number) {
   const material = new THREE.RawShaderMaterial({
     name: 'Finish',
@@ -16,6 +18,11 @@ export function finishPass(exposure: number) {
       aspect: { value: 1 },
       sun: { value: new THREE.Vector2(0.5, 0.5) }, // its place on screen (0..1)
       sunSeen: { value: 0 }, // 0 hidden .. 1 in full view
+      tDepth: { value: null as THREE.DepthTexture | null }, // the scene's depth (reversed: 1 at the near plane, 0 at infinity)
+      uProj: { value: new THREE.Vector2(1, 1) }, // the projection's x and y scales
+      uTexel: { value: new THREE.Vector2(1, 1) }, // one pixel, in uv
+      uNearFar: { value: new THREE.Vector2(0.05, 1e10) }, // the camera's near and far planes
+      uLook: { value: 0 }, // 0: the airless look (ACES); 1: under the dome, Small Magic's
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -29,10 +36,46 @@ export function finishPass(exposure: number) {
       }`,
     fragmentShader: /* glsl */ `
       precision highp float;
-      uniform sampler2D tDiffuse;
-      uniform float time, aspect, sunSeen;
-      uniform vec2 sun;
+      uniform sampler2D tDiffuse, tDepth;
+      uniform float time, aspect, sunSeen, uLook;
+      uniform vec2 sun, uProj, uTexel, uNearFar;
       in vec2 vUv;
+      // the distance along the view of a depth (reversed: n f / (n + d (f - n)))
+      float depthW(float d) { return uNearFar.x * uNearFar.y / (uNearFar.x + d * (uNearFar.y - uNearFar.x)); }
+      vec3 eyeAt(vec2 uv) {
+        float w = depthW(texture(tDepth, uv).r);
+        return vec3((uv * 2.0 - 1.0) / uProj * w, -w);
+      }
+      // Ambient occlusion (McGuire et al.'s scalable AO, in one pass, from the depth alone): what's tucked into a crease,
+      // under a ledge or at the foot of a wall sees less of the sunlit world round about, which is all that lights the
+      // shade here. Within 150 m only; a metre's reach.
+      float occlusion(vec2 uv) {
+        float d = texture(tDepth, uv).r;
+        if (d <= 0.0) return 1.0;
+        float w = depthW(d);
+        if (w > 150.0) return 1.0;
+        vec3 P = vec3((uv * 2.0 - 1.0) / uProj * w, -w);
+        // the surface's normal from its neighbours (the nearer one each way, so it doesn't smear across an edge)
+        vec3 r = eyeAt(uv + vec2(uTexel.x, 0.0)) - P, l = P - eyeAt(uv - vec2(uTexel.x, 0.0));
+        vec3 u = eyeAt(uv + vec2(0.0, uTexel.y)) - P, b = P - eyeAt(uv - vec2(0.0, uTexel.y));
+        vec3 N = cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(b.z) ? u : b);
+        N *= inversesqrt(max(dot(N, N), 1e-24));
+        if (dot(N, P) > 0.0) N = -N;
+        const float R = 1.0;
+        float px = min(R * uProj.y * 0.5 / (w * uTexel.y), 56.0); // the reach, in pixels (capped close in: 16 taps over a
+        // wider disc only sparkle)
+        if (px < 2.0) return 1.0;
+        float spin = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float sum = 0.0;
+        for (int i = 0; i < 16; i++) {
+          float t = (float(i) + 0.5) / 16.0, a = t * 43.98 + spin; // seven turns
+          vec2 s = clamp(uv + vec2(cos(a), sin(a)) * t * px * uTexel, vec2(0.0), vec2(1.0));
+          vec3 v = eyeAt(s) - P;
+          float vv = dot(v, v), f = max(R * R - vv, 0.0);
+          sum += f * f * f * max((dot(v, N) - 0.002 * w - 0.01) / (vv + 0.01), 0.0);
+        }
+        return mix(max(0.0, 1.0 - sum * 1.1 * 5.0 / 16.0), 1.0, smoothstep(80.0, 150.0, w));
+      }
       out vec4 fragColor;
       #define texture2D texture
       #include <tonemapping_pars_fragment>
@@ -50,6 +93,9 @@ export function finishPass(exposure: number) {
         vec4 base = texture2D(tDiffuse, vUv);
         vec3 c = vec3(texture2D(tDiffuse, vUv + off).r, base.g, texture2D(tDiffuse, vUv - off).b);
         if (!(all(greaterThanEqual(c, vec3(0.0))) && all(lessThanEqual(c, vec3(65000.0))))) c = vec3(0.0);
+        // (it's the shade's light that's occluded: where the sun falls directly, much less of it shows)
+        // (not under the dome: its look is a painter's, and there the sky lights every crease)
+        if (uLook < 0.999) c *= mix(occlusion(vUv), 1.0, smoothstep(0.08, 0.9, dot(c, vec3(0.2126, 0.7152, 0.0722))));
         if (sunSeen > 0.001) {
           vec2 axis = vec2(0.5) - sun;
           vec3 fl = vec3(0.0);
@@ -60,19 +106,34 @@ export function finishPass(exposure: number) {
           fl += ghost(vUv, sun + axis * 2.1, 0.05, vec3(1.0, 0.8, 0.4));
           vec2 sd = (vUv - sun) * vec2(aspect, 1.0);
           float streak = exp(-abs(sd.y) * 300.0) * exp(-abs(sd.x) * 2.5);
-          fl *= 0.03;
+          fl *= 0.015;
           fl += vec3(0.55, 0.75, 1.0) * streak * 0.6;
           float glare = exp(-length(sd) * 4.0) * 0.07;
           c += (fl + vec3(1.0, 0.85, 0.7) * glare) * sunSeen;
         }
-        c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(max(c, 0.0)), 1.0)).rgb;
+        vec3 hdr = max(c, 0.0);
+        c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(hdr), 1.0)).rgb;
         // grade: deep blue-teal shadows, warm highlights, a touch more color
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c = mix(vec3(l), c, 1.12);
         c = (c - 0.5) * 1.05 + 0.5;
         c = clamp(c, 0.0, 1.0);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.15); // a gentle S: more depth in the darks, the brights eased (Small Magic's)
         c = c * vec3(1.03, 1.0, 0.97) + vec3(0.0, 0.008, 0.022) * (1.0 - c);
         c = mix(c, vec3(0.0), r2 * 0.9); // vignette
+        if (uLook > 0.0) {
+          // Under the dome, Small Magic's own way of seeing (v2.2.1, src/page.js: MIT, LICENSES/small-magic.txt): its
+          // units are ours / K; a soft shoulder that keeps the colour, saturation up, a gentle S, the corners eased.
+          vec3 m = hdr * toneMappingExposure * ${(1.02 / K).toFixed(5)};
+          float ml = dot(m, vec3(0.2126, 0.7152, 0.0722));
+          m *= (1.0 + ml / 9.0) / (1.0 + ml * 0.62);
+          ml = dot(m, vec3(0.2126, 0.7152, 0.0722));
+          m = mix(vec3(ml), m, 1.16);
+          m = pow(clamp(m, 0.0, 1.0), vec3(1.0 / 2.2));
+          m = mix(m, m * m * (3.0 - 2.0 * m), 0.22);
+          m *= 1.0 - 0.3 * pow(length(vUv - 0.5) * 1.25, 3.0);
+          c = mix(c, m, uLook);
+        }
         c += (rand(fract(vUv + time)) - 0.5) * 0.025; // grain
         fragColor = vec4(c, 1.0);
       }`,
@@ -125,7 +186,7 @@ export function adaptive(renderer: THREE.WebGLRenderer, composer: EffectComposer
       if (judging !== undefined) {
         if (avg > judging * 0.94) banned.delete(--level), apply(), (hold = 30000)
         judging = undefined
-      } else if (avg > 21 && !hold && level < steps.length - 1) {
+      } else if (avg > 18.5 && !hold && level < steps.length - 1) {
         banned.set(level, 60000)
         judging = avg
         level++

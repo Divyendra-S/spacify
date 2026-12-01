@@ -3,7 +3,9 @@ import { bakeCube } from './bake'
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from './glsl'
 
 export const SUN_DIR = new THREE.Vector3(-0.62, 0.22, 0.75).normalize()
-export const SKY_DIST = 90000 // the sky's things (bright stars, the sun) sit this far out, following the camera
+// The sky's things (bright stars, the sun) sit this far out, following the camera: beyond every body in the system,
+// inside the camera's far plane.
+export const SKY_DIST = 2e9
 
 // The backdrop: the galaxy's band with its dust lanes, a nebula, and a few hundred thousand faint stars, baked once.
 export function bakeSky(renderer: THREE.WebGLRenderer) {
@@ -72,9 +74,16 @@ export function bakeSky(renderer: THREE.WebGLRenderer) {
 }
 
 // The brightest few thousand stars as points: crisp at any resolution, and bright enough (HDR) for bloom to catch.
-export function brightStars() {
+// `planets` adds points that don't twinkle much: other worlds of the system, too far to show a disc.
+export function brightStars(planets: { dir: THREE.Vector3; color: THREE.Color; size: number }[] = []) {
   const N = 1800
-  const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), size = new Float32Array(N)
+  const M = N + planets.length
+  const pos = new Float32Array(M * 3), col = new Float32Array(M * 3), size = new Float32Array(M)
+  planets.forEach((p, k) => {
+    p.dir.clone().normalize().multiplyScalar(SKY_DIST * 0.98).toArray(pos, (N + k) * 3)
+    col.set([p.color.r, p.color.g, p.color.b], (N + k) * 3)
+    size[N + k] = p.size
+  })
   const gN = new THREE.Vector3(0.25, 1.0, 0.35).normalize()
   const v = new THREE.Vector3()
   for (let i = 0; i < N; ) {
@@ -97,7 +106,7 @@ export function brightStars() {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   g.setAttribute('size', new THREE.BufferAttribute(size, 1))
   const m = new THREE.ShaderMaterial({
-    uniforms: { pixelRatio: { value: 1 }, time: { value: 0 } },
+    uniforms: { pixelRatio: { value: 1 }, time: { value: 0 }, gain: { value: 1 } },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -105,11 +114,11 @@ export function brightStars() {
       ${LOGDEPTH_VERT_PARS}
       attribute vec3 color;
       attribute float size;
-      uniform float pixelRatio, time;
+      uniform float pixelRatio, time, gain;
       varying vec3 vColor;
       void main() {
         float tw = 0.85 + 0.15 * sin(time * (1.5 + fract(position.x * 0.013) * 3.0) + position.y);
-        vColor = color * tw;
+        vColor = color * tw * gain;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         gl_PointSize = size * pixelRatio * 1.3;
         ${LOGDEPTH_VERT}

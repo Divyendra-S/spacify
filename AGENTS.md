@@ -1,68 +1,214 @@
 # Notes for anyone changing this game (people and coding agents)
 
 Coding agents load this file on every change (Claude Code reads it through `CLAUDE.md`). Keep it short and keep it true:
-if you change something it describes, update it in the same commit.
+if you change something it describes, update it in the same commit. The long-range design is in `PLAN.md`.
 
 ## What this is
 
-A browser space game in Three.js (TypeScript, Vite). Today: one star system, Aurelia (an ocean planet with clouds,
-city lights and a ray-marched atmosphere), a cratered moon, a ringed gas giant, an asteroid belt, and three ships flying
-a camera tour you can take over. `npm run dev` serves it on http://localhost:5174.
+LONG LIGHT, a browser space game in Three.js (TypeScript, Vite). Today it's the vertical slice: one star system at
+one-tenth real scale. Aurelia (an ocean planet, 600 km) has a ring of rocks (the Shoals). Vesk (a moon, 110 km) orbits
+at 36,000 km and has a landable quadtree surface. The game opens on a camera tour (a 60× time-lapse). You fly to Vesk,
+land at the Cistern base, walk in through an airlock, ride a lift 60 m down to a lava tube, and fly off again. Act I's
+first jobs follow (a crash site, ice cores, a gate run, Vesk Station, the old town 1.8 km west), then the Glint: a
+sphere in a gap in the Shoals that takes you to the Cinder system and its black hole, and back. The old town's middle is
+under a glass dome with air in it: a painted sky, haze, a meadow rolling up into wooded hills, a pond, trees and
+flowers (see "The dome").
+`npm run dev` serves it on http://localhost:5174 (`?town` starts on foot just inside the dome's west gate, as C on the
+title does); `npm run check` type-checks.
 
 ## Performance comes first
 
-It has to hold a steady 60 fps without heating up a MacBook. Right now, at 1.5x resolution: 60 fps, ~44 shader programs,
-~115 draw calls, ~1.3M triangles. Check new work against those numbers.
+It has to hold a steady 60 fps without heating up a MacBook. Measured at 1280×760 (Apple M5): the tour runs about 60
+draw calls and 1.35M triangles; inside the base, 25–70 draws; at Cinder, about 56 draws. Under the dome, at a Retina
+screen's top ratio of 1.5 (1920×1140): 110–280 draws and 2.7–4.4M triangles, with at most one frame in 240 over 16.7 ms. On foot on Vesk in daylight the
+counts include the sun's shadow pass: in the old town's streets 40–100 draws and 3.0–4.3M triangles; on open ground
+40–115 draws and about 3.1M (the rocks are about 0.4M of that, nearly all of it collapsed to nothing in the vertex
+shader). There are 56 shader programs, and none compile after load. Check new work against those numbers.
 
-### The frame (`src/main.ts`, `src/post.ts`)
+### Where things are
 
-Scene into one half-float buffer → bloom → finish (sun lens flare, ACES tone mapping, grade, vignette, grain) → FXAA.
+- `src/view.ts`: the renderer and composer, the camera and the floating-origin `root`.
+- `src/world.ts`: everything built at load.
+- `src/game.ts`: the state machine and the frame.
+- `src/space/`: the clock, bodies, orbits and gravity.
+- `src/terrain/`: the quadtree and the worker tiles; `scatter.ts`, the rocks on the ground; `boulders.ts`, the big ones.
+- `src/base/`: the Cistern, with its layout, meshes, colliders, doors and lift.
+- `src/people/`: the suit and walking.
+- `src/flight.ts`: the tour, the pilot (flight, hover, landing, autopilot, boost) and the camera director.
+- `src/input.ts`: keys by `e.code` and the mouse by pointer lock (raw movement), shared by every mode.
+- `src/story/props.ts` and the story section of `game.ts`: Act I's jobs, objectives and the visor marker.
+- `src/render/shadows.ts`: the sun's shadows. `src/render/lit.ts`: the shared lit material and the `Builder`.
+- `src/city/town.ts`: Vesk Station, the old town; `houses.ts`, its houses. `src/space/glint.ts`: the Glint and Cinder.
+- The dome (`src/city/`): `relief.ts` (the lie of the land), `dome.ts` (its sky, glass, wall and gates), `air.ts` (its
+  light and haze), `garden.ts` (what grows where), `grass.ts` (the grass and flowers), `trees.ts`, `pond.ts`.
+- `src/audio/sound.ts`: every sound, synthesized (no files). `src/ui/map.ts`: the map (M).
+
+### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
+
+Scene into one half-float buffer (its depth a texture) → bloom → finish (ambient occlusion, sun lens flare, ACES tone
+mapping, grade, vignette, grain) → FXAA.
+
+- The ambient occlusion is worked out in the finish pass from the depth (one pass, 16 taps, within 150 m only, and
+  mostly in the shade: where the sun falls directly it hardly shows; not under the dome). `depthW()` there gives the
+  distance back from the depth (see "Depth").
 
 - No multisampling and no `antialias: true`: on Metal a multisampled half-float buffer flickers black. FXAA does edges.
 - No `OutputPass`: the finish pass already tone-maps. Put new screen effects in the finish shader, not a new pass.
 - Only the resize handler and `adaptive()` call `setPixelRatio` / `setSize`.
 - Keep the 60 fps cap at the top of the animation loop, and don't start a second `requestAnimationFrame` loop.
-- Bloom's threshold is high (2.2): only truly hot things glow (sun, engines, the sea's glint, cities). Don't lower it to
-  make something glow; make that thing brighter.
+- Bloom's threshold is high (2.2): only truly hot things glow (sun, engines, the sea's glint, lamps' bulbs). Don't
+  lower it to make something glow; make that thing brighter.
+
+### Scale, time and the floating origin
+
+- One-tenth scale, real units: metres, seconds, m/s². `src/space/units.ts` has the bodies.
+- The universe clock (`clock.t`, float64 seconds) drives every orbit and spin. Time warp multiplies sim time only.
+  The game picks the warp level and limits it near the ground.
+- The world is centred on Aurelia, in float64. **The camera never moves from the origin.** `root` (in `view.ts`) holds
+  the world and is shifted by minus the camera's world position each frame. Three's CPU matrix maths is float64, so
+  the GPU only sees eye-relative numbers.
+- Anything that writes its own positions must write them camera-relative and live in `scene`, not `root`. Today that's
+  the terrain, trails, dust, plume and sky.
+- The Cinder side sits at `CINDER` (4 million km out). Going through the Glint moves the ship there and swaps what's
+  shown (`setRealm` in `game.ts`): never two skies or two sets of bodies at once.
+- The old town has its own frame (`townPos`/`townQuat` in `world.ts`), upright for the moon 1.8 km from the Cistern;
+  its colliders are converted into the Cistern's frame for walking.
+- Never put a world position (millions of metres) into a float32 attribute or uniform.
 
 ### Bake once, look up every frame
 
-Planet colors, relief, clouds, the moon, the gas giant and the sky are painted into cube textures once at load
-(`bakeCube()` in `src/bake.ts`). Expensive noise belongs in a bake, never in a per-frame shader. A new planet = new bakes.
+Planet colours, relief, clouds, Vesk and the sky are painted into cube textures once at load (`bakeCube()` in
+`src/bake.ts`). Expensive noise belongs in a bake or a terrain worker, never in a per-frame shader. The CPU's crater
+noise (`src/terrain/noise.ts`) emulates float32 so the ground you land on matches Vesk's bake.
 
-### Depth: the scene spans a metre to 200 km
+### Terrain (`src/terrain/terrain.ts`)
 
-The renderer uses a logarithmic depth buffer. Every custom `ShaderMaterial` must include the `LOGDEPTH_*` chunks from
-`src/glsl.ts` (vertex and fragment), or it will sort wrongly against everything else.
+One instanced draw for the whole surface. Each tile is a 33×33 grid whose heights come from two float texture arrays
+(1024 layers, LRU-evicted), and tiles are built in Web Workers. A tile splits at 2.5 of its widths, down to level 13
+(about 0.7 m quads).
+
+- New ground features are **stamps** in `src/base/layout.ts`: flatten, berm or pit. Don't add meshes that fight the
+  terrain.
+- Rocks (`src/terrain/scatter.ts`) are one more instanced draw over the terrain's own tiles within 100 m (the terrain
+  puts those first: `rockTiles`). Nothing is stored: each rock is worked out in the vertex shader from a hash of its
+  tile and number, sits on the tile's own triangles, and collapses when it would be under a pixel. Its size follows a
+  power law whose floor grows with the tile, so every quadtree level shows the same rocks over a given size. Cleared
+  ground (the Cistern's apron, the town) is `scatter.clear()`. Only rocks over 7 cm cast shadows. They have no
+  colliders, so they stay under 0.42 m.
+- Boulders (`src/terrain/boulders.ts`, 0.8–3.8 m) need colliders, so they're placed on the CPU: within 160 m of the
+  camera near the Cistern, from a hash of 10 m cells in the base's frame, on the terrain's own height, a few frames'
+  worth of new cells at a time. Their discs go to the walker (`WalkWorld.rocks`). They share the rocks' lighting
+  (`ROCK_FRAG`).
+- If `terrain.stats.building` sits at a constant value while the level stops rising, the atlas is too small.
+
+### Depth: the scene spans 5 cm to 2 billion metres
+
+The depth buffer is reversed and float (`reversedDepthBuffer: true` in `view.ts`): 1 at the near plane, 0 at the far,
+so near and far both keep their precision. Distance from a depth `d` is `n·f / (n + d·(f − n))`. Never write
+`gl_FragDepth`: it turns off the GPU's early depth test and Apple's hidden-surface removal, and every hidden pixel is then
+shaded in full (a logarithmic depth buffer did this, and cost a third of the frame). The `LOGDEPTH_*` chunks in
+`src/glsl.ts` are left over from it and do nothing now. Shadow maps compare with `GreaterEqualCompare`. A shader that
+discards (leaves) draws after the solid scene (`renderOrder` 1), so the solid scene's hidden pixels are still removed.
 
 ### Lights
 
-One sun (directional), the planet's reflected light, and a soft fill from the camera. That's all. Things that glow
-(engines, nav lights, windows) use bright `MeshBasicMaterial` / emissive colours and bloom, not real lights. Never add
-or remove lights mid-flight: it recompiles every material, which freezes the game.
+The only lights are the sun (directional), Aurelia's reflected light, a soft fill from the camera, and ambient.
+Changing their intensities is fine (indoors the sun goes to 0). **Never add or remove a light mid-flight**: it
+recompiles every material, which freezes the game.
+
+The sun casts shadows on Vesk (`src/render/shadows.ts`): two cascades (110 m and 900 m half-widths), rendered when
+you're within 6 km of the ground in daylight. Camera layers pick what casts: `castShadows(group)` puts solid meshes on
+them by size (under 25 cm nothing, over 3 m the far cascade too); `castAsOne(group)` merges a ship into one depth proxy;
+the terrain and the rocks have their own depth stand-ins (`addGround`). Custom shaders call `sunShadow(p, n)` from
+`SHADOW_GLSL`; built-in materials are wrapped in `receiveShadow()`. `warm()` renders into both targets at load (a
+cascade sampled before it's been rendered into is a GL error). Shade isn't black: it gets 2.5% of the sun and the
+sunlit ground's glow, and among the town's buildings a bounce off the sunlit walls and streets (`litMaterial`'s
+`bounce`, and the terrain's `uTown`). On foot in shade the eye adapts (exposure up to 1.3 over a second or so); in
+daylight the sky's
+stars dim to 4%, as they would for an eye adapted to the ground.
+
+Base lamps, floodlights and cave lights are **light decals** (`src/render/lamps.ts`): a 16-entry uniform array of the
+lamps nearest the camera, read by the terrain and base shaders. Intensities are calibrated so a wall 2 m from a lamp
+reads about 1. Anything brighter blows out under bloom, so check new lamps against that. Things that glow (engines,
+bulbs, screens) are bright `MeshBasicMaterial`s and bloom.
 
 ### Shaders and materials
 
-- Create every material at load; `renderer.compileAsync()` precompiles the scene before the loading screen goes.
-  Something that appears later: add it at load with `visible = false`.
+- Create every material at load. `main.ts` precompiles with the composer's HDR target bound: three keys programs on the
+  output colour space, so compiling with no target builds the wrong variants and they all compile again on the
+  first frames.
+- Something that appears later: add it at load with `visible = false`. The interior, suit, plume, gear and hover jets
+  all work this way.
 - At runtime change uniforms, not what a program is built from (no `needsUpdate`, no toggling `transparent`/`side`).
   The atmosphere has two meshes (outside / inside) for this reason; we just show one.
-- No NaNs: guard `normalize`, `sqrt`, division and `pow` in GLSL. One NaN pixel becomes a black square under bloom.
+- No NaNs: guard `normalize`, `sqrt`, division and `pow` in GLSL (`pow` of a negative is undefined). One NaN pixel
+  becomes a black square under bloom.
+- Base surfaces share one program (`litMaterial` in `src/render/lit.ts`). The `Builder` merges every wall into one mesh
+  per material. `litMaterial(..., town = true)` is the town's program: the `Builder`'s `surf` picks a surface type
+  per vertex (`SURF`: facades with precast panels, joints, dust and lit windows with reveals; dirt; streets with
+  rovers' ruts), all drawn in the shader with no textures and no extra geometry. The plain material also works on an
+  `InstancedMesh` (rovers, people).
 
 ### Geometry and draw calls
 
 - Many copies of one thing: `InstancedMesh`. The belt is ~2800 rocks in 8 draws; rocks tumble in the vertex shader.
+- Things built from many still parts are merged by material: the town by `Builder.meshes(material, 100)` (one mesh per
+  100 m cell, so it's culled by cell), a ship by `Ship.merge()` (its gear apart, as it comes and goes).
 - Keep triangle counts tiered: detailed meshes only for the few big or close things.
-- Transparent surfaces (clouds, atmosphere, rings, trails) are few and drawn in a set `renderOrder`; keep it that way.
+- Transparent surfaces (clouds, atmosphere, rings, trails, plume) are few and drawn in a set `renderOrder`; keep it
+  that way.
+
+### The dome (`src/city/`)
+
+Under it the look is a painter's, after Small Magic v2.2.1 (MIT, `LICENSES/small-magic.txt`: take code only from
+v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
+
+- Light and haze are in `air.ts`. Small Magic's units are ours ÷ `K` (3.4 / 1.22), so its colours are scaled by `K`.
+  Inside, bloom's threshold is scaled by `K` and the finish blends to Small Magic's tone curve (`uLook`).
+- The land is one function, `domeRelief()` in `relief.ts`: the town's cross of blocks level, the meadow round it rolling
+  up into hills that bury the wall's foot, a higher hill in the south-west, a pond's hollow in the north-east, and the
+  avenues to the gates in cuttings. The terrain's workers add it (the `'dome'` stamp), the town stands its houses and
+  trees on it, and the grass reads it baked (`uRelief`, via `domeGround()`, only outside the town's cross). Change the
+  land there and nowhere else, or what you walk on and what you see part.
+- What's where on the ground (paving, earth paths, flower beds, how well grass grows) and the meadow's colours are
+  painted into two textures at load (`garden.ts`); the terrain, the grass and the flowers read them.
+- Grass and flowers (`grass.ts`) are instanced blades in tiles that repeat round the eye, each tile at least twice its
+  fade's reach. A tile's blades are sorted into square chunks, each its own draw, culled and moved to the copy nearest
+  the eye every frame (`updateMeadow`); the vertex shader also drops blades outside the view or the fade.
+- Trees (`trees.ts`): crowns of leaf dabs (quads shaped in the fragment shader), in 96 m cells with every leaf within
+  50 m and a lighter set beyond, and a cheaper set again for their shadows. Trunks are part of the town's mesh. Four
+  kinds (`TREE`): the town's round trees, and in the woods pines (needle dabs), bushes and lighter, hollow-crowned
+  trees; the woods have cells of their own. A dab smaller on screen than `uDabLod` is drawn as a plain blot. About 470k
+  dabs near, 250k far and 140k for the shadows: the trees are the dome's biggest cost after the grass.
+- Half the houses are half-timbered (`houses.ts`: studs, rails, braces and gable struts, boxes in the town's mesh). The
+  wall's inner face is ivy (`LOOK.ivy`). Lamps are iron lantern posts, merged into the town's mesh and its glow.
+- The pond (`pond.ts`, after Small Magic's water) is one disc at the town's level, drawn where the ground under it is
+  lower, so its shore is wherever `domeRelief()` brings the land down to it.
+- Clouds' shadows (`cloudShade()` in `air.ts`) cross everything lit under the dome.
+- The dome's sky (`dome.ts`) is painted per pixel and drawn first, so everything outside it fails the depth test.
+  Woods are painted along the glass's foot to fill the gaps between the real ones; they fade out within 80 m of the eye.
+  From inside (`terrain.enclosed`) the terrain draws outside tiles only where a gate's mouth could show them
+  (`terrain.windows`), and the background is the haze's colour. A tile wholly inside the wall splits no further than
+  level 11 (`terrain.flat`): the floor's level, and drawn by its shader.
 
 ### Per-frame code
 
-No `new THREE.Vector3()` (or arrays, closures) per frame: reuse module-level temporaries. No `scene.traverse` per
-frame. Update DOM text only when it changes.
+- No `new THREE.Vector3()` (or arrays, closures) per frame: reuse module-level temporaries, and give helpers their own
+  scratch vectors so they don't clobber a caller's.
+- No `scene.traverse` per frame.
+- Update DOM text only when it changes (`Hud.text` caches it); the readout updates at 10 Hz.
 
 ### Checking a change
 
-The browser console has `renderer`, `scene`, `director`, `hero`, `quality`, and two camera helpers:
-`closeup([x, y, z])` pauses and puts the camera at that offset from the lead ship; `view(from, at)` freezes the camera
-at world positions (`view()` lets go). `renderer.info.programs.length` should only grow at load. Fly the tour for a
-minute with DevTools' frame stats on; frames over 17 ms or fans spinning up mean something got expensive.
+The browser console has `renderer`, `scene`, `director`, `hero`, `pilot`, `walker`, `cistern`, `terrain`, `clock`,
+`quality`, `perf` and `game`, plus two camera helpers:
+
+- `closeup([x, y, z])` pauses and puts the camera at that offset from the lead ship.
+- `view(from, at, up?)` freezes the camera at world positions (`up` defaults to world +y); `view()` lets go.
+
+For performance:
+
+- `perf.report()` gives fps, p99, frames over 17 ms, draws, triangles and programs; `?perf` in the URL logs it every
+  10 s; P shows it on screen.
+- It warns in the console if a shader program compiles after load.
+- Fly the tour for a minute, and land with B. Frames over 17 ms, or fans spinning up, mean something got expensive.

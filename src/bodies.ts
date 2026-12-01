@@ -352,14 +352,13 @@ export function aurelia(tex: ReturnType<typeof bakeAurelia>, radius: number) {
   atmoIn.visible = false
   group.add(atmoOut, atmoIn)
 
-  let spin = 0, cloudSpin = 0
   return {
     group,
     radius,
     atmoR,
-    update(dt: number, camera: THREE.Camera, sunDir: THREE.Vector3) {
-      spin += dt * 0.004
-      cloudSpin += dt * 0.0055
+    // `spin`, `cloudSpin`: the ground's and the weather's turn (from the universe clock). The camera is at the origin
+    // (floating origin), so everything here is camera-relative.
+    update(spin: number, cloudSpin: number, camera: THREE.Camera, sunDir: THREE.Vector3) {
       surface.rotation.y = spin
       clouds.rotation.y = cloudSpin
       group.updateMatrixWorld(true)
@@ -397,8 +396,10 @@ const MOON_HEIGHT = /* glsl */ `
     }
 `
 
-export function moon(renderer: THREE.WebGLRenderer, radius: number) {
-  const tex = bakeCube(
+// Its normal in rgb, albedo in alpha, painted once from MOON_HEIGHT (src/terrain/vesk.ts computes the same field on the
+// CPU, and the terrain reads this cube for colour and for relief finer than its far-off tiles).
+export function bakeVesk(renderer: THREE.WebGLRenderer) {
+  return bakeCube(
     renderer,
     1024,
     /* glsl */ `
@@ -415,50 +416,7 @@ export function moon(renderer: THREE.WebGLRenderer, radius: number) {
     outColor = vec4(n * 0.5 + 0.5, alb);
     `,
     { head: MOON_HEIGHT },
-  )
-  const u = { uTex: { value: tex.texture }, uSunObj: { value: new THREE.Vector3() } }
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 128, 64),
-    new THREE.ShaderMaterial({
-      uniforms: u,
-      vertexShader: /* glsl */ `
-        ${LOGDEPTH_VERT_PARS}
-        varying vec3 vPos;
-        void main() {
-          vPos = position;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          ${LOGDEPTH_VERT}
-        }`,
-      fragmentShader: /* glsl */ `
-        ${LOGDEPTH_FRAG_PARS}
-        uniform samplerCube uTex;
-        uniform vec3 uSunObj;
-        varying vec3 vPos;
-        void main() {
-          vec3 dir = normalize(vPos);
-          vec4 t = textureCube(uTex, dir);
-          vec3 n = t.xyz * 2.0 - 1.0;
-          n = dot(n, n) > 1e-6 ? normalize(n) : dir;
-          float mu = dot(dir, uSunObj);
-          float diff = max(dot(n, uSunObj), 0.0) * smoothstep(-0.05, 0.1, mu);
-          vec3 col = vec3(t.a) * vec3(1.0, 0.97, 0.93) * diff * 3.4 + vec3(t.a) * 0.006;
-          gl_FragColor = vec4(col, 1.0);
-          ${LOGDEPTH_FRAG}
-        }`,
-    }),
-  )
-  mesh.renderOrder = -4
-  let spin = 0
-  return {
-    mesh,
-    radius,
-    update(dt: number, sunDir: THREE.Vector3) {
-      spin += dt * 0.01
-      mesh.rotation.y = spin
-      mesh.updateMatrixWorld()
-      u.uSunObj.value.copy(sunDir).transformDirection(_m.copy(mesh.matrixWorld).invert())
-    },
-  }
+  ).texture
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

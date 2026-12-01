@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { receiveShadow } from './render/shadows'
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from './glsl'
 
 // Ships, built from code (a stand-in for Blender models): a lathed fuselage, swept wings, twin engines with flames and
@@ -99,12 +101,13 @@ const flameMaterial = (color: THREE.Color) =>
   })
 
 // A ribbon of light left behind an engine: a strip of points, oldest last, turned to face the camera in the shader.
+// Points are kept in world coordinates (float64) and written relative to the camera each frame (floating origin).
 export class Trail {
   readonly mesh: THREE.Mesh
-  private pts: Float32Array
+  private pts: Float64Array
   private geo: THREE.BufferGeometry
   constructor(readonly n: number, color: THREE.Color, width: number) {
-    this.pts = new Float32Array(n * 3)
+    this.pts = new Float64Array(n * 3)
     const pos = new Float32Array(n * 2 * 3), next = new Float32Array(n * 2 * 3), side = new Float32Array(n * 2), age = new Float32Array(n * 2)
     for (let i = 0; i < n; i++) {
       side[i * 2] = -1
@@ -161,18 +164,27 @@ export class Trail {
       }),
     )
     this.mesh.frustumCulled = false
+    this.mesh.matrixAutoUpdate = false
   }
-  reset(p: THREE.Vector3) {
+  reset(p: THREE.Vector3, cam: THREE.Vector3) {
     for (let i = 0; i < this.n; i++) p.toArray(this.pts, i * 3)
-    this.write()
+    this.write(cam)
   }
-  // every frame: the newest point in front, the rest shift back one
-  push(p: THREE.Vector3) {
-    this.pts.copyWithin(3, 0, (this.n - 1) * 3)
-    p.toArray(this.pts, 0)
-    this.write()
+  // Every frame: the newest point in front, the rest shift back one. `drag` moves the old points along with the ship:
+  // at time-warp or torch speeds a trail would otherwise stretch for kilometres, so it shows the motion a fast ship
+  // would have, not the true one.
+  push(p: THREE.Vector3, drag: THREE.Vector3, cam: THREE.Vector3) {
+    const P = this.pts
+    for (let i = 0; i < this.n; i++) {
+      P[i * 3] += drag.x
+      P[i * 3 + 1] += drag.y
+      P[i * 3 + 2] += drag.z
+    }
+    P.copyWithin(3, 0, (this.n - 1) * 3)
+    p.toArray(P, 0)
+    this.write(cam)
   }
-  private write() {
+  private write(cam: THREE.Vector3) {
     const pos = this.geo.attributes.position.array as Float32Array
     const next = this.geo.attributes.next.array as Float32Array
     const P = this.pts, n = this.n
@@ -180,9 +192,10 @@ export class Trail {
       const j = i < n - 1 ? i + 1 : i - 1
       const s = i < n - 1 ? 1 : -1
       for (let k = 0; k < 3; k++) {
-        pos[i * 6 + k] = pos[i * 6 + 3 + k] = P[i * 3 + k]
+        const c = k === 0 ? cam.x : k === 1 ? cam.y : cam.z
+        pos[i * 6 + k] = pos[i * 6 + 3 + k] = P[i * 3 + k] - c
         // `next` points away from the nose, so the ribbon's width runs the same way all along it
-        next[i * 6 + k] = next[i * 6 + 3 + k] = P[i * 3 + k] + (P[j * 3 + k] - P[i * 3 + k]) * s
+        next[i * 6 + k] = next[i * 6 + 3 + k] = P[i * 3 + k] - c + (P[j * 3 + k] - P[i * 3 + k]) * s
       }
     }
     this.geo.attributes.position.needsUpdate = true
@@ -190,20 +203,32 @@ export class Trail {
   }
 }
 
+// Height of the ship's origin above the ground when it stands on its gear.
+export const GEAR_H = 1.45
+// Where you climb out (ship frame): beside the canopy, on the left.
+export const HATCH = new THREE.Vector3(-2.6, -GEAR_H, -0.6)
+
 export class Ship {
   readonly group = new THREE.Group()
-  readonly velocity = new THREE.Vector3()
+  readonly velocity = new THREE.Vector3() // world frame, m/s
   readonly spin = new THREE.Vector3() // pitch, yaw, roll rates (rad/s, ship's own axes)
-  throttle = 0.6
+  throttle = 0.6 // main engines, 0..1.6 (drives the flames)
+  belly = 0 // hover thrusters under the hull, 0..1
+  gearDown = false
   readonly trails: Trail[] = []
   private flames: THREE.ShaderMaterial[] = []
+  private bellyFlame: THREE.ShaderMaterial
+  private bellyMeshes: THREE.Mesh[] = []
+  private engineMeshes: THREE.Mesh[] = [] // main flames: hidden when the engines are off (parked)
+  private cores: { mat: THREE.MeshBasicMaterial; base: THREE.Color }[] = []
+  private gear: THREE.Object3D[] = [] // (merged at the end of the build: see merge())
   private nozzles: THREE.Vector3[] = []
   private nav: THREE.Mesh[] = []
   private static _v = new THREE.Vector3()
 
   constructor(readonly style: ShipStyle) {
     const s = style
-    const hull = new THREE.MeshPhysicalMaterial({
+    const hull = receiveShadow(new THREE.MeshPhysicalMaterial({
       color: s.hull,
       metalness: 0.55,
       roughness: 0.38,
@@ -212,10 +237,10 @@ export class Ship {
       map: panels(),
       roughnessMap: panels(),
       envMapIntensity: 1.2,
-    })
-    const dark = new THREE.MeshStandardMaterial({ color: 0x15181d, metalness: 0.8, roughness: 0.45, envMapIntensity: 1 })
-    const accent = new THREE.MeshStandardMaterial({ color: s.accent, metalness: 0.3, roughness: 0.35, emissive: s.accent, emissiveIntensity: 0.15 })
-    const glass = new THREE.MeshPhysicalMaterial({ color: 0x0b1622, metalness: 0.1, roughness: 0.04, clearcoat: 1, envMapIntensity: 2.2, emissive: 0x0a3a50, emissiveIntensity: 0.25 })
+    }))
+    const dark = receiveShadow(new THREE.MeshStandardMaterial({ color: 0x15181d, metalness: 0.8, roughness: 0.45, envMapIntensity: 1 }))
+    const accent = receiveShadow(new THREE.MeshStandardMaterial({ color: s.accent, metalness: 0.3, roughness: 0.35, emissive: s.accent, emissiveIntensity: 0.15 }))
+    const glass = receiveShadow(new THREE.MeshPhysicalMaterial({ color: 0x0b1622, metalness: 0.1, roughness: 0.04, clearcoat: 1, envMapIntensity: 2.2, emissive: 0x0a3a50, emissiveIntensity: 0.25 }))
     const glow = new THREE.Color(s.glow)
 
     // fuselage
@@ -305,7 +330,9 @@ export class Ship {
       ring.rotation.x = Math.PI / 2
       ring.position.set(ex, -0.06, 2.65)
       this.group.add(ring)
-      const core = new THREE.Mesh(new THREE.CircleGeometry(0.21, 24), new THREE.MeshBasicMaterial({ color: glow.clone().multiplyScalar(1.8) }))
+      const coreMat = new THREE.MeshBasicMaterial({ color: glow.clone().multiplyScalar(1.8) })
+      this.cores.push({ mat: coreMat, base: coreMat.color.clone() })
+      const core = new THREE.Mesh(new THREE.CircleGeometry(0.21, 24), coreMat)
       core.position.set(ex, -0.06, 2.7)
       this.group.add(core)
       const fm = flameMaterial(glow)
@@ -320,14 +347,82 @@ export class Ship {
       const inner = new THREE.Mesh(cone.clone().scale(0.55, 0.55, 0.6), fm)
       inner.position.copy(flame.position)
       this.group.add(inner)
+      this.engineMeshes.push(flame, inner)
       this.nozzles.push(new THREE.Vector3(ex, -0.06, 3.0))
       this.trails.push(new Trail(40, glow.clone().multiplyScalar(0.5), 0.08))
     }
+    // Hover thrusters, four under the hull, firing down (a VTOL lander's lift jets). Built now, shown when they fire.
+    this.bellyFlame = flameMaterial(glow.clone().multiplyScalar(0.3)) // hover jets: a third of the main engines' glow
+    for (const [x, z] of [[-0.95, -0.9], [0.95, -0.9], [-1.05, 1.3], [1.05, 1.3]]) {
+      const cone = new THREE.ConeGeometry(0.17, 1.6, 16, 1, true)
+      cone.rotateX(Math.PI / 2) // along +z, as the main flames (their shader stretches z with power)...
+      cone.translate(0, 0, 0.8)
+      const f = new THREE.Mesh(cone, this.bellyFlame)
+      f.rotation.x = Math.PI / 2 // ...then turned to fire straight down
+      f.position.set(x * s.girth, -0.3, z)
+      f.visible = false
+      this.group.add(f)
+      this.bellyMeshes.push(f)
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.12, 14), dark)
+      nozzle.position.set(x * s.girth, -0.26, z)
+      this.group.add(nozzle)
+    }
+
+    // Landing gear: four legs with pads, folded away (hidden) in flight.
+    for (const [x, z] of [[-0.85, -1.5], [0.85, -1.5], [-1.25, 1.35], [1.25, 1.35]]) {
+      const leg = new THREE.Group()
+      const top = new THREE.Vector3(x * 0.7 * s.girth, -0.3, z * 0.9)
+      const foot = new THREE.Vector3(x * s.girth, -GEAR_H + 0.08, z)
+      const len = top.distanceTo(foot)
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, len, 10), dark)
+      strut.position.copy(top).add(foot).multiplyScalar(0.5)
+      strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(foot).normalize())
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.08, 16), dark)
+      pad.position.copy(foot).setY(-GEAR_H + 0.04)
+      leg.add(strut, pad)
+      leg.visible = false
+      this.group.add(leg)
+      this.gear.push(leg)
+    }
+
     // a white strobe on the spine
     const strobe = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(12, 12, 12) }))
     strobe.position.set(0, 0.44 * s.girth, 1.9)
     this.group.add(strobe)
     this.nav.push(strobe)
+    this.merge()
+  }
+
+  // None of its solid parts moves but the gear, so the forty-odd of them are drawn merged, one mesh per material (and
+  // the gear as one more): the same triangles and materials in a handful of draws. The glows, flames and lights stay
+  // as they are; they change.
+  private merge() {
+    this.group.updateWorldMatrix(true, true) // (the group's at the origin: world is the ship's frame)
+    const legs = new Set<THREE.Object3D>()
+    for (const g of this.gear) g.traverse(c => legs.add(c))
+    const body = new Map<THREE.Material, THREE.BufferGeometry[]>(), gear = new Map<THREE.Material, THREE.BufferGeometry[]>()
+    const parts: THREE.Mesh[] = []
+    this.group.traverse(c => {
+      const m = c as THREE.Mesh
+      if (!m.isMesh || Array.isArray(m.material) || !(m.material as THREE.MeshStandardMaterial).isMeshStandardMaterial) return
+      const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrixWorld)
+      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') g.deleteAttribute(k)
+      if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2))
+      const into = legs.has(m) ? gear : body
+      if (!into.has(m.material)) into.set(m.material, [])
+      into.get(m.material)!.push(g)
+      parts.push(m)
+    })
+    for (const m of parts) m.removeFromParent(), m.geometry.dispose()
+    for (const g of this.gear) g.removeFromParent()
+    this.gear = []
+    for (const [into, isGear] of [[body, false], [gear, true]] as const)
+      for (const [mat, geos] of into) {
+        const one = new THREE.Mesh(mergeGeometries(geos, false)!, mat)
+        one.visible = !isGear
+        this.group.add(one)
+        if (isGear) this.gear.push(one)
+      }
   }
 
   get position() {
@@ -337,25 +432,43 @@ export class Ship {
     return this.group.quaternion
   }
 
+  // World position `p` (float64). The trails start at the nozzles.
   place(p: THREE.Vector3, q: THREE.Quaternion) {
     this.group.position.copy(p)
     this.group.quaternion.copy(q)
-    this.group.updateMatrixWorld()
-    this.nozzles.forEach((n, i) => this.trails[i].reset(Ship._v.copy(n).applyMatrix4(this.group.matrixWorld)))
+    for (let i = 0; i < this.nozzles.length; i++) this.trails[i].reset(this.nozzleWorld(i, Ship._v), Ship._o)
   }
 
-  // after the flight code has moved it: flames, trails, lights
-  animate(t: number) {
+  private static _o = new THREE.Vector3()
+  private static _r = new THREE.Vector3()
+  private nozzleWorld(i: number, out: THREE.Vector3) {
+    return out.copy(this.nozzles[i]).applyQuaternion(this.group.quaternion).add(this.group.position)
+  }
+
+  setGear(down: boolean) {
+    this.gearDown = down
+    for (const g of this.gear) g.visible = down
+  }
+
+  // After the flight code has moved it: flames, trails, lights. `cam`: the camera's world position; `drag`: how far
+  // to carry the trails along (see Trail.push).
+  animate(t: number, cam: THREE.Vector3, drag: THREE.Vector3) {
     const power = THREE.MathUtils.clamp(this.throttle, 0, 1.6)
     for (const f of this.flames) {
       f.uniforms.time.value = t
       f.uniforms.power.value = power
     }
-    this.group.updateMatrixWorld()
-    this.nozzles.forEach((n, i) => {
-      this.trails[i].push(Ship._v.copy(n).applyMatrix4(this.group.matrixWorld))
+    this.bellyFlame.uniforms.time.value = t
+    this.bellyFlame.uniforms.power.value = this.belly
+    for (const m of this.bellyMeshes) m.visible = this.belly > 0.03
+    // engines off: no flame, and the nozzles cool to a faint glow (a colour change, not a new program)
+    const on = this.throttle > 0.02
+    for (const m of this.engineMeshes) m.visible = on
+    for (const c of this.cores) c.mat.color.copy(c.base).multiplyScalar(on ? 1 : 0.04)
+    for (let i = 0; i < this.nozzles.length; i++) {
+      this.trails[i].push(this.nozzleWorld(i, Ship._r), drag, cam)
       ;(this.trails[i].mesh.material as THREE.ShaderMaterial).uniforms.power.value = power
-    })
+    }
     const blink = (t * 1.2) % 1 < 0.08
     this.nav[this.nav.length - 1].visible = blink
   }

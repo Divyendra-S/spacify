@@ -1,0 +1,1178 @@
+import * as THREE from 'three'
+import { bloom, camera, composer, finish, quality, renderer, root, scene } from './view'
+import type { World } from './world'
+import { SKY_DIST, SUN_DIR } from './sky'
+import { WARPS, clock, dateText } from './space/clock'
+import { aurelia, system, updateSystem, vesk } from './space/system'
+import { AURELIA, DOSE, VESK } from './space/units'
+import { CRUISE, DV_FULL, Director, Pilot, SHOW_SPEED, TOUR_WARP, avoid, integrate, steerToward, tour, type Input } from './flight'
+import { GEAR_H, HATCH } from './ship'
+import { HAB, PAD } from './base/layout'
+import { baseLight } from './render/lit'
+import type { Disc } from './base/cistern'
+import type { WalkInput, WalkWorld } from './people/walker'
+import { Hud, duration, km, mps } from './ui/hud'
+import { Perf } from './perf'
+import { SAVE_VERSION, load, save, type SaveData } from './save/save'
+import { Controls } from './input'
+import { MapView, type MapData } from './ui/map'
+import { GRID } from './city/town'
+import { DOME, GATE, GATES, K, airUniforms, updateAir } from './city/air'
+import { updateMeadow } from './city/grass'
+import { CINDER, CLOCK_RATE, GAP_R, GLINT_R, HOLE, glintAt, glintVel } from './space/glint'
+import { sound } from './audio/sound'
+import { GATE_N, GATE_R, ICE_N, WRECK } from './story/props'
+
+// The game: one state machine over the tour (the graduation flight, a time-lapse), flying your ship, and walking.
+// Every frame: advance the universe clock, move whatever you're driving, put the camera somewhere, shift the world so
+// the camera is at the origin, then light and draw.
+
+type Where = 'tour' | 'ship' | 'foot'
+
+const S = SUN_DIR
+const UP = new THREE.Vector3(0, 1, 0)
+const SLOTS = [new THREE.Vector3(-11, -2, 9), new THREE.Vector3(12, 1.5, 13)]
+const HOLD = new THREE.Vector3(0, 1500, 0) // the autopilot's stop, over the pad (base frame)
+
+// per-frame scratch (AGENTS.md: nothing allocated per frame)
+const camWorld = new THREE.Vector3()
+const camQuat = new THREE.Quaternion()
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
+const _clr = new THREE.Vector3()
+const _bld = new THREE.Vector3() // the rocks' cleared ground
+const _c = new THREE.Vector3()
+const _d = new THREE.Vector3()
+const _q = new THREE.Quaternion()
+const _m = new THREE.Matrix4()
+const drag = new THREE.Vector3()
+const shown = new THREE.Vector3()
+const frameVel = new THREE.Vector3()
+const holdWorld = new THREE.Vector3()
+const sunAt = new THREE.Vector3()
+const spinWant = new THREE.Vector3()
+const glintPos = new THREE.Vector3()
+const glintV = new THREE.Vector3()
+const glintAp = new THREE.Vector3()
+const ZERO = new THREE.Vector3()
+const RISE = [4, 12, 30, 80, 200, 500] // m toward the sun: where the shade test looks for higher ground
+
+export function startGame(w: World) {
+  const { terrain, cistern, walker, ships, plume, motes, planet, rocks, lights, props } = w
+  const [hero, ...wings] = ships
+  const hud = new Hud()
+  const perf = new Perf(renderer)
+  const director = new Director(camera)
+  const pilot = new Pilot(hero, { body: vesk, radiusAt: terrain.shape }, aurelia, AURELIA.radius + 22e3)
+
+  // ---- the base's frame
+  const baseOrigin = new THREE.Vector3().fromArray(w.site.origin) // Vesk frame
+  const siteUp = new THREE.Vector3().fromArray(w.site.up)
+  const baseQ = w.baseGroup.quaternion.clone() // base → Vesk
+  const baseQInv = baseQ.clone().invert()
+  const baseToWorld = (p: THREE.Vector3, out: THREE.Vector3) => vesk.toWorld(out.copy(p).applyQuaternion(baseQ).add(baseOrigin), out)
+  const worldToBase = (p: THREE.Vector3, out: THREE.Vector3) => vesk.toBody(p, out).sub(baseOrigin).applyQuaternion(baseQInv)
+  const baseQuatWorld = (out: THREE.Quaternion) => out.copy(vesk.quat).multiply(baseQ)
+  const holdPoint = () => baseToWorld(HOLD, holdWorld)
+  // ground height under a base-frame point (base frame y)
+  const _g = new THREE.Vector3()
+  const groundY = (x: number, y: number, z: number) => {
+    _g.set(x, y, z).applyQuaternion(baseQ).add(baseOrigin)
+    _g.setLength(terrain.heightAt(_g.x, _g.y, _g.z))
+    return _g.sub(baseOrigin).dot(siteUp)
+  }
+  const shipDiscs: Disc[] = [0, 1, 2].map(() => ({ x: 0, z: 0, r: 1.25, y0: 0, y1: 0 }))
+  const walkWorld: WalkWorld = { g: VESK.gravity, groundY, cistern, extra: [], boxes: w.townBoxes, more: w.townDiscs, rocks: w.boulders, pressurised: false, ring: { x: w.townPos.x, z: w.townPos.z, r: DOME.r, w: 0.75, gaps: GATES.map(g => g.a), gap: GATE.half - 0.35 } }
+
+  // ---- state
+  let where: Where = 'tour'
+  let warpWant = 0
+  let dose = 0
+  const seen = new Set<string>()
+  let saved: SaveData | undefined
+  load().then(d => (saved = d))
+  const route = tour(S)
+  let wp = 0
+  let peel = -1 // wingmen: seconds since they broke away (-1: still in formation)
+  let paused = false
+  let frozen: { from: THREE.Vector3; at: THREE.Vector3; up: THREE.Vector3 } | undefined
+  type Loc = ReturnType<typeof cistern.where>
+  let loc: Loc = 'outside'
+  let lastLoc: Loc = 'outside'
+  let refuelled = false
+
+  {
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(route[0], route[1], UP))
+    hero.place(route[0], q)
+    hero.velocity.set(0, 0, -CRUISE).applyQuaternion(q)
+    hero.setGear(false)
+    wings.forEach((s, i) => {
+      s.place(SLOTS[i].clone().applyQuaternion(q).add(route[0]), q)
+      s.velocity.copy(hero.velocity)
+      s.setGear(false)
+    })
+  }
+
+  const once = (key: string, fn: () => void) => {
+    if (seen.has(key)) return
+    seen.add(key)
+    fn()
+  }
+
+  // ---- saving
+  const snapshot = (): SaveData => ({
+    v: SAVE_VERSION,
+    t: clock.t,
+    where: where === 'foot' ? 'foot' : 'ship',
+    mode: pilot.mode === 'tour' || pilot.mode === 'auto' ? 'flight' : pilot.mode,
+    landedPos: pilot.landedPos.toArray(),
+    landedQuat: pilot.landedQuat.toArray(),
+    pos: hero.position.toArray(),
+    vel: hero.velocity.toArray(),
+    quat: hero.quaternion.toArray(),
+    dv: pilot.dv,
+    walker: walker.pos.toArray(),
+    yaw: walker.camYaw,
+    dose,
+    seen: [...seen],
+    step,
+    credits,
+    ice: props.taken.flatMap((t, i) => (t ? [i] : [])),
+    best,
+  })
+  const autosave = (why: string) => {
+    saved = snapshot()
+    save(saved).then(ok => ok && console.info(`[save] ${why}`))
+  }
+
+  // ---- moving between states
+  const leaveTour = () => {
+    where = 'ship'
+    peel = 0
+    director.auto = false
+    director.cut('chase')
+    pilot.mode = 'flight'
+    pilot.setSpeed = CRUISE
+    document.body.classList.add('manual')
+    hud.show('start', false)
+    hud.show('title', false)
+  }
+
+  const exitShip = (keep = true) => {
+    worldToBase(_a.copy(HATCH).applyQuaternion(hero.quaternion).add(hero.position), _b)
+    if (Math.hypot(_b.x, _b.z) > 4500) return hud.say('WREN', `You're ${km(Math.hypot(_b.x, _b.z))} from the Cistern, past where I can track your suit. Land closer.`)
+    // the ship, as three discs to walk round
+    worldToBase(hero.position, _c)
+    _d.set(0, 0, -1).applyQuaternion(hero.quaternion)
+    vesk.dirToBody(_d, _d).applyQuaternion(baseQInv)
+    _d.y = 0
+    _d.normalize()
+    shipDiscs.forEach((s, i) => {
+      s.x = _c.x + _d.x * (i - 1) * 3.2
+      s.z = _c.z + _d.z * (i - 1) * 3.2
+      s.y0 = _c.y - 4
+      s.y1 = _c.y + 3
+    })
+    walkWorld.extra = shipDiscs
+    _b.y = groundY(_b.x, _b.y + 2, _b.z)
+    walker.place(_b, Math.atan2(_d.x, _d.z))
+    walker.firstPerson = true
+    where = 'foot'
+    walker.suit.group.visible = true
+    once('outside', () =>
+      hud.say('WREN', 'Vesk pulls at 1.62 m/s²: Space throws you two metres up. Shift to run, mouse to look, E to use things.', 8),
+    )
+    if (keep) autosave('stepped out')
+  }
+
+  const board = () => {
+    where = 'ship'
+    walker.suit.group.visible = false
+    walkWorld.extra = []
+    director.cut('chase')
+    document.body.classList.add('manual')
+    autosave('boarded')
+  }
+
+  const quickStart = () => {
+    leaveTour()
+    peel = 99
+    holdPoint()
+    // level, nose east toward the hab (ship -z = base +x)
+    const nose = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(_a.set(0, 0, 1), _b.set(0, 1, 0), _d.set(-1, 0, 0)))
+    hero.place(holdWorld, baseQuatWorld(_q).multiply(nose))
+    vesk.surfaceVel(hero.position, hero.velocity)
+    pilot.mode = 'hover'
+    hero.setGear(true)
+    hud.say('WREN', 'Holding 1.5 km over the Cistern pad. Hold C to come down (Shift for faster), W A S D to drift over it. Gear is down.', 9)
+  }
+
+  // Start in Vesk Station (title screen C, or ?town in the URL): on foot under the dome, just in from its west gate and
+  // facing up the avenue, the ship parked on the landing field outside. Doesn't save until you do something.
+  const townStart = () => {
+    leaveTour()
+    peel = 99
+    // late morning at the town (the sun 48° up and climbing): at dawn every street is in the shade of its buildings
+    let t = clock.t, prev = 1, best = t, bestE = -2
+    for (let i = 0; i < 3000; i++, t += 300) {
+      updateSystem(t)
+      const e = _a.set(0, 1, 0).applyQuaternion(baseQuatWorld(_q)).dot(S)
+      if (e > bestE) (bestE = e), (best = t)
+      if (e > 0.74 && prev <= 0.74) {
+        best = t
+        break
+      }
+      prev = e
+    }
+    clock.t = best
+    updateSystem(clock.t)
+    // the fourth pad (the haulers have the first two, the shuttle the third), nose east toward the square
+    const pads = w.town.pads
+    _a.copy(pads[3] ?? pads[pads.length - 1]).applyQuaternion(w.townQuat).add(w.townPos).applyQuaternion(baseQ).add(baseOrigin)
+    _a.normalize()
+    _a.multiplyScalar(terrain.shape(_a.x, _a.y, _a.z) + GEAR_H + 0.15) // on the pad's top
+    const nose = new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(_b.set(0, 0, 1), _c.set(0, 1, 0), _d.set(-1, 0, 0)))
+    pilot.landAt(_a, _q.copy(baseQ).multiply(w.townQuat).multiply(nose))
+    hud.say('WREN', "Welcome to Vesk Station: two thousand four hundred people, and under the dome the only grass on Vesk. Breathe it in. Your ship's on the field outside the west gate behind you; the Cistern is 1.8 km east. M for the map.", 10)
+    exitShip(false)
+    _a.set(-200, 0, 35).applyQuaternion(w.townQuat).add(w.townPos)
+    _a.y = groundY(_a.x, _a.y + 2, _a.z)
+    _b.set(1, 0, 0).applyQuaternion(w.townQuat)
+    walker.place(_a, Math.atan2(-_b.x, -_b.z))
+  }
+
+  const restore = (d: SaveData) => {
+    leaveTour()
+    peel = 99
+    clock.t = d.t
+    updateSystem(clock.t)
+    pilot.dv = d.dv
+    dose = d.dose
+    for (const k of d.seen) seen.add(k)
+    step = (STEPS as readonly string[]).includes(d.step ?? '') ? (d.step as Step) : 'land'
+    credits = d.credits ?? 0
+    best = d.best ?? 0
+    for (const i of d.ice ?? []) props.takeIce(i)
+    showProps()
+    if (_a.fromArray(d.pos).distanceTo(CINDER) < 1e9) setRealm('cinder')
+    if (d.mode === 'landed') pilot.landAt(_a.fromArray(d.landedPos), _q.fromArray(d.landedQuat))
+    else {
+      hero.place(_a.fromArray(d.pos), _q.fromArray(d.quat))
+      hero.velocity.fromArray(d.vel)
+      pilot.mode = d.mode
+      hero.setGear(d.mode === 'hover')
+    }
+    if (d.where === 'foot') {
+      exitShip()
+      walker.place(_a.fromArray(d.walker), d.yaw)
+    }
+    hud.say('', `Continuing: ${dateText(clock.t)}`, 4)
+  }
+
+  pilot.onEvent = (kind, speed) => {
+    if (kind === 'landed') {
+      worldToBase(hero.position, _a)
+      const off = Math.hypot(_a.x, _a.z)
+      sound.land(speed)
+      if (off < PAD.r && step === 'land') {
+        hud.say('WREN', "Down and safe; I'm refuelling you from the Cistern's tanks. Press E to step out. The airlock is east of the pad, past the blue lights, and I'm sixty metres down the lift.", 9)
+        step = 'wren'
+        showProps()
+      }
+      else hud.say('', `Landed at ${speed.toFixed(1)} m/s, ${km(off)} from the pad.`, 5)
+      refuelled = false
+      autosave('landed')
+    } else if (kind === 'hard') sound.warn(), hud.say('', `Hard contact at ${speed.toFixed(1)} m/s: the gear threw you back up. Gentler (under 2.6 m/s down).`, 5)
+    else if (kind === 'impact') hud.say('', `Ground contact at ${mps(speed)}. The hover computer has it.`, 5)
+    else if (kind === 'arrived' && pilot.targetVel) hud.say('', realm === 'cinder' ? 'Holding off the far mouth.' : 'Holding station 1.5 km off the gap. Something is there.', 6)
+    else if (kind === 'arrived') hud.say('WREN', 'Holding 1.5 km over the Cistern pad. Hold C to come down (Shift for faster). Gear is down.', 8)
+  }
+
+
+  // ---- the story: Act I's first jobs, one step at a time, each with an objective and a marker on your visor
+  const STEPS = ['land', 'wren', 'kestrel', 'ice', 'survey', 'town', 'glint', 'cinder', 'free'] as const
+  type Step = (typeof STEPS)[number]
+  let step: Step = 'land'
+  let credits = 0
+  let best = 0 // s, the best survey run
+  let gateNext = 0, gateT0 = -1, gateSide = 1
+  const target = new THREE.Vector3() // base frame (or world, when targetWorld)
+  let targetWorld = false
+  const past = (s: Step) => STEPS.indexOf(step) >= STEPS.indexOf(s)
+  const showProps = () => {
+    props.wreck.visible = props.debris.visible = past('kestrel')
+    props.core.visible = !past('ice')
+    props.ice.visible = step === 'ice'
+    props.gateMesh.visible = past('survey')
+  }
+  const advance = (s: Step) => {
+    step = s
+    showProps()
+    autosave(s)
+  }
+  const pay = (n: number, why: string) => {
+    credits += n
+    hud.say('', `+${n} cr · ${why}`, 3)
+    sound.chime(Math.min(6, Math.floor(n / 100)))
+  }
+  const nearestIce = (from: THREE.Vector3) => {
+    let bi = -1, bd = Infinity
+    for (let i = 0; i < ICE_N; i++) {
+      if (props.taken[i]) continue
+      const d = props.icePos[i].distanceToSquared(from)
+      if (d < bd) (bd = d), (bi = i)
+    }
+    return bi
+  }
+  // the objective's text, with `target` set to where its marker goes (false: no marker)
+  const objective = (): [string, boolean] => {
+    const foot = where === 'foot'
+    targetWorld = false
+    if (realm === 'cinder') {
+      targetWorld = true
+      target.copy(CINDER)
+      return [`Somewhere else · clock rate ${CLOCK_RATE.toFixed(2)}× · fly back out through the Glint`, true]
+    }
+    switch (step) {
+      case 'land':
+        target.set(0, 2, 0)
+        if (foot) return ['Board your ship (E) and fly to the Cistern, 1.8 km east', true]
+        return [pilot.mode === 'auto' ? 'Autopilot to the Cistern' : 'Fly to Vesk and land on the Cistern pad (T: autopilot · G: hover)', true]
+      case 'wren':
+        if (!foot) return target.set(31, 2, 0), ['Step out (E) and report to WREN, down in the Cistern', true]
+        if (loc === 'outside' || (loc === 'lock' && cistern.outer.open > 0.5)) target.set(31, 2, 0)
+        else if (loc === 'lock') target.set(HAB.lock + 3, 2, 0)
+        else if (loc === 'hab') target.set(48.6, 2, 0)
+        else target.set(43.5, -58, 4.5)
+        return ['Report to WREN, 60 m down the lift', true]
+      case 'kestrel':
+        target.copy(WRECK).setY(WRECK.y + 3)
+        return [foot ? "Pull KESTREL's flight recorder (E)" : 'Fly to the KESTREL crash site, land near it', true]
+      case 'ice': {
+        const i = nearestIce(foot ? walker.pos : worldToBase(hero.position, _d))
+        if (i >= 0) target.copy(props.icePos[i])
+        return [`Collect the ice cores · ${props.taken.filter(Boolean).length}/${ICE_N}`, i >= 0]
+      }
+      case 'survey':
+        target.copy(props.gates[gateNext].pos)
+        return [foot ? 'Board your ship: fly Neis\'s survey line' : gateNext === 0 ? 'Fly the survey line: through the first gate' : `Survey line · gate ${gateNext + 1}/${GATE_N} · ${(clock.real && gateT0 >= 0 ? performance.now() / 1000 - gateT0 : 0).toFixed(1)} s`, true]
+      case 'town': {
+        if (foot) {
+          target.copy(w.townPos).setY(w.townPos.y + 3)
+          return ['Walk into Vesk Station: the greenhouse dome in the square', true]
+        }
+        target.copy(w.townPads[2] ?? w.townPos).setY((w.townPads[2] ?? w.townPos).y + 3)
+        return ['Land on Vesk Station\'s field, 1.8 km west', true]
+      }
+      case 'glint':
+      case 'cinder':
+        targetWorld = true
+        target.copy(glintPos)
+        if (foot) return ['Board your ship: the gap in the Shoals is 1,370 km out from Aurelia', true]
+        return [seen.has('glint-seen') ? 'Fly into the Glint' : 'Fly to the gap in the Shoals (T: autopilot)', true]
+      default:
+        target.copy(props.gates[gateNext].pos)
+        return [best ? `Free roam · survey line best ${best.toFixed(1)} s (fly gate 1 to race again)` : 'Free roam', false]
+    }
+  }
+  // the survey line, flown in the ship: through the next gate, in order
+  const gates = (now: number) => {
+    if (!past('survey')) return
+    worldToBase(hero.position, _a)
+    const g = props.gates[gateNext]
+    _b.subVectors(_a, g.pos)
+    const side = _b.dot(g.normal)
+    const radial = _b.addScaledVector(g.normal, -side).length()
+    if (gateSide < 0 && side >= 0 && radial < GATE_R) {
+      sound.gate()
+      if (gateNext === 0) gateT0 = now
+      gateNext++
+      if (gateNext === GATE_N) {
+        const t = now - gateT0
+        const first = step === 'survey'
+        if (!best || t < best) best = t
+        pay(Math.max(150, Math.round(1600 - t * 7)), `survey line in ${t.toFixed(1)} s`)
+        gateNext = 0
+        gateT0 = -1
+        if (first) {
+          hud.say('NEIS', "Got it, clean data. And there's the gap again, from a second angle. It's real, and it's moving with the Shoals.", 8)
+          hud.say('VARGA', "Then you've earned a night off. Fly over to Vesk Station, the old town 1.8 km west, and land on the field. First round's on the Combine.", 9)
+          advance('town')
+        }
+      }
+      props.paintGates(gateNext)
+      gateSide = 1
+      return
+    }
+    gateSide = side
+  }
+
+  // ---- input
+  const controls = new Controls(renderer.domElement)
+  const keys = controls.keys
+  const look = { x: 0, y: 0 }
+  const walkInput: WalkInput = { fwd: 0, right: 0, fast: false, slow: false, jump: false, look: new THREE.Vector2() }
+  const input: Input = { spin: new THREE.Vector3(), fwd: 0, right: 0, up: 0, yaw: 0, fast: false }
+  const idle: Input = { spin: new THREE.Vector3(), fwd: 0, right: 0, up: 0, yaw: 0, fast: false }
+  const k = (c: string) => (keys.has(c) ? 1 : 0)
+  // the mouse is captured whenever you're playing (not in the opening tour); Esc lets it go and pauses the look
+  const pauseEl = document.getElementById('pause')!
+  const showPause = () => pauseEl.classList.toggle('off', where === 'tour' || controls.locked)
+  controls.onLock = showPause
+  addEventListener('keydown', () => sound.start())
+  addEventListener('pointerdown', () => sound.start())
+  document.addEventListener('visibilitychange', () => document.hidden && (sound.engine(0, 0, 0), sound.suit(false, 0), sound.hum(0), sound.hiss(0)))
+  hud.onLine = who => who && sound.blip()
+  walker.onStep = st => sound.step(loc === 'outside', st)
+  walker.onLand = v => sound.land(v * 0.6)
+  walker.onJump = () => sound.jump()
+  pauseEl.addEventListener('click', () => controls.lock())
+
+  const interact = () => {
+    if (where === 'ship') {
+      if (pilot.mode === 'landed') exitShip()
+      return
+    }
+    if (where !== 'foot') return
+    const act = action()
+    if (act === 'board') board()
+    else if (act === 'outer' || act === 'inner') {
+      cistern.request(act)
+      sound.door()
+      once('airlock', () => hud.say('WREN', 'Cycling. About ten seconds: one door shuts, the pumps match the pressure, the other opens.', 6))
+    } else if (act === 'lift') cistern.callLift()
+    else if (act === 'wren') {
+      if (step === 'wren') {
+        hud.say('WREN', "Welcome to the Cistern. I keep the air, the water and the books down here, and I'll always tell you when I can't do something.", 8)
+        hud.say('VARGA', "Ilse Varga, I run this rock. No time to unpack, pilot. Our survey drone KESTREL went down on the north-east rim last night with Dr. Neis's maps of the Shoals aboard. I want that recorder.", 11)
+        hud.say('WREN', "It's 2.2 km out and marked on your visor. Take the ship, land beside it, and pull the recorder by hand.", 8)
+        advance('kestrel')
+      } else hud.say('WREN', "Air's good, water's low, the books are fine. Progress saved.", 5), autosave('WREN')
+    } else if (act === 'recorder') {
+      sound.reveal()
+      hud.say('WREN', "Recorder's out, and Neis's maps are intact. Patching him through.", 6)
+      hud.say('NEIS', "Pilot, Halvard Neis. Look at frame 4,112. There's a lane in the Shoals two kilometres wide with nothing in it. Rocks don't clear a gap on their own; small moons do that in Saturn's rings. Something heavy is keeping it clear, and I can't see it.", 13)
+      hud.say('VARGA', "Science later. KESTREL came down in the rim's shadow, where there's ice that hasn't seen the sun in a billion years. WREN's tagged seven cores. Water is the one thing we can't fly in enough of.", 11)
+      pay(250, 'KESTREL recovered')
+      advance('ice')
+    }
+  }
+
+  // what E would do here, on foot
+  const action = (): 'board' | 'outer' | 'inner' | 'lift' | 'wren' | 'recorder' | undefined => {
+    const p = walker.pos
+    if (step === 'kestrel' && Math.hypot(p.x - WRECK.x, p.z - WRECK.z) < 6 && Math.abs(p.y - WRECK.y) < 5) return 'recorder'
+    if (pilot.mode === 'landed') {
+      worldToBase(_a.copy(HATCH).applyQuaternion(hero.quaternion).add(hero.position), _b)
+      if (Math.hypot(p.x - _b.x, p.z - _b.z) < 2.6 && Math.abs(p.y - _b.y) < 3) return 'board'
+    }
+    if (loc === 'outside' && p.x > 28.5 && p.x < HAB.x0 && Math.abs(p.z) < 2) return cistern.outer.open > 0.5 ? undefined : 'outer'
+    if (loc === 'lock') return cistern.outer.open > 0.5 ? 'inner' : 'outer'
+    if (loc === 'hab' && p.x < HAB.lock + 2.2) return 'inner'
+    if (loc === 'lift' || (loc === 'hab' && p.x > HAB.liftX - 1.8) || (loc === 'cave' && Math.hypot(p.x - 48.6, p.z) < 3.5)) return 'lift'
+    if (loc === 'cave' && Math.hypot(p.x - 43.5, p.z - 4.5) < 2.6) return 'wren'
+    return undefined
+  }
+
+  addEventListener('keydown', e => {
+    if (e.repeat) return
+    if (where === 'tour') {
+      if (e.code === 'KeyF' || e.code === 'KeyB' || e.code === 'KeyC' || (e.code === 'Enter' && saved)) controls.lock()
+      if (e.code === 'KeyF') {
+        leaveTour()
+        once('graduation', () => hud.say('VARGA', 'Graduation\'s over, pilot. Vesk needs that ship more than the parade does. Press T: the autopilot will bring you to the Cistern.', 9))
+      }
+      if (e.code === 'KeyB') quickStart()
+      if (e.code === 'KeyC') return townStart() // C is also "down" in hover: don't let this press reach it
+      if (e.code === 'Enter' && saved) restore(saved)
+    }
+    if (e.code === 'KeyE') interact()
+    if (e.code === 'KeyV') where === 'foot' ? (walker.firstPerson = !walker.firstPerson) : director.cut()
+    if (e.code === 'KeyH') document.body.classList.toggle('clean')
+    if (e.code === 'KeyN') sound.toggleMute()
+    if (e.code === 'KeyM' && where !== 'tour') map.toggle(), drawMap()
+    if (e.code === 'KeyP') document.body.classList.toggle('perf')
+    if (e.code === 'Comma') warpWant = Math.max(0, warpWant - 1)
+    if (e.code === 'Period') warpWant = Math.min(WARPS.length - 1, warpWant + 1)
+    if (where === 'foot' && e.code === 'Space') walkInput.jump = true
+    if (where === 'ship') {
+      if (e.code === 'KeyX' && pilot.mode === 'flight') pilot.setSpeed = 0
+      if (e.code === 'KeyT') {
+        if (pilot.mode === 'auto') pilot.mode = 'flight'
+        else if (pilot.mode === 'flight' || pilot.mode === 'hover') {
+          if (realm === 'cinder') pilot.startAuto(() => glintAp.copy(CINDER).add(_ap.set(0, 0, 1500)), () => ZERO), hud.say('', 'Autopilot: to the far mouth.', 4)
+          else if (step === 'glint' || step === 'cinder') {
+            pilot.startAuto(glintApproach, out => glintVel(clock.t, out))
+            hud.say('', 'Autopilot: to 1.5 km off the gap in the Shoals. Flip-and-burn, time warp as needed.', 5)
+          } else {
+            pilot.startAuto(holdPoint)
+            hud.say('', `Autopilot: to 1.5 km over the Cistern. Flip-and-burn at 1.8 g, time warp as needed.`, 5)
+          }
+        }
+      }
+      if (e.code === 'KeyG') {
+        if (pilot.mode === 'flight' && pilot.alt < 50e3 && pilot.vRel.length() < 600) pilot.mode = 'hover', hero.setGear(true)
+        else if (pilot.mode === 'flight') hud.say('', 'Hover needs you within 50 km of the ground and under 600 m/s.', 4)
+        else if (pilot.mode === 'hover') (pilot.mode = 'flight'), hero.setGear(false), (pilot.setSpeed = Math.max(20, pilot.vRel.length()))
+      }
+    }
+  })
+  renderer.domElement.addEventListener('click', () => where !== 'tour' && controls.lock())
+
+  // console helpers (AGENTS.md): view(from, at) freezes the camera at world positions; closeup([x, y, z]) pauses with
+  // the camera at that offset from the lead ship
+  const view = (from?: number[], at?: number[], up = [0, 1, 0]) => {
+    frozen = from && at ? { from: new THREE.Vector3(...from), at: new THREE.Vector3(...at), up: new THREE.Vector3(...up) } : undefined
+    if (!frozen) paused = false
+  }
+  const closeup = (off: number[]) => {
+    paused = true
+    view(new THREE.Vector3(...off).applyQuaternion(hero.quaternion).add(hero.position).toArray(), hero.position.toArray())
+  }
+  Object.assign(window, { world: w, renderer, scene, root, camera, composer, quality, director, hero, pilot, walker, cistern, terrain, clock, perf, view, closeup, finish, controls, props, game: { get where() { return where }, quickStart, townStart, autosave, get step() { return step }, get credits() { return credits }, get gate() { return gateNext }, advance: (x: Step) => advance(x) } })
+
+  // ---- the map (M), drawn at 10 Hz while open
+  const map = new MapView()
+  const xz = (v: THREE.Vector3) => ({ x: v.x, z: v.z })
+  const drawMap = () => {
+    if (!map.mode) return
+    const foot = where === 'foot'
+    let yaw = walker.camYaw
+    const you = foot ? walker.pos.clone() : worldToBase(hero.position, new THREE.Vector3())
+    if (!foot) {
+      const f = vesk.dirToBody(new THREE.Vector3(0, 0, -1).applyQuaternion(hero.quaternion), new THREE.Vector3()).applyQuaternion(baseQInv)
+      yaw = Math.atan2(-f.x, -f.z)
+    }
+    const d: MapData = {
+      step,
+      you: { x: you.x, z: you.z, yaw, ship: !foot },
+      ship: foot ? xz(worldToBase(hero.position, new THREE.Vector3())) : undefined,
+      target: markOn ? xz(target) : undefined,
+      town: { x: w.townPos.x, z: w.townPos.z, cell: GRID.cell, radius: GRID.radius, street: GRID.street, boxes: w.town.boxes },
+      wreck: past('kestrel') ? xz(props.wreck.position) : undefined,
+      ice: step === 'ice' ? props.icePos.filter((_, i) => !props.taken[i]).map(xz) : [],
+      gates: past('survey') ? props.gates.map(gt => xz(gt.pos)) : [],
+      gateNext,
+      wings: wings.filter(s => s.group.visible).map((s, i) => ({ ...xz(worldToBase(s.position, new THREE.Vector3())), name: i ? 'TEO' : 'REN' })),
+      driver: { x: GRID.driver.x, z: GRID.driver.z, len: GRID.driver.len },
+      sys: {
+        you: xz(foot ? vesk.pos : hero.position),
+        vesk: xz(vesk.pos),
+        veskOrbit: vesk.pos.length(),
+        aurelia: AURELIA.radius,
+        belt: [1180e3, 1560e3],
+        gap: GAP_R,
+        glint: past('glint') ? xz(glintPos) : undefined,
+        sun: { x: S.x / Math.hypot(S.x, S.z), z: S.z / Math.hypot(S.x, S.z) },
+      },
+    }
+    map.draw(d, performance.now() / 1000)
+  }
+
+  // ---- the HUD's slow parts (10 Hz)
+  let hudT = 0
+  let helpKey = ''
+  const helpFor = (): [string, string] => {
+    const k = (s: string) => s.split(' ').map(x => `<kbd>${x}</kbd>`).join('')
+    if (where === 'tour') return ['tour', `<div>${k('H')}hide all this &nbsp;${k('V')}next camera &nbsp;${k('P')}performance</div>`]
+    if (where === 'foot')
+      return ['foot', `<div>${k('W A S D')}walk &nbsp;${k('⇧')}run &nbsp;${k('Space')}jump &nbsp;${k('E')}use</div><div>${k('V')}first / third person &nbsp;${k('M')}map &nbsp;${k('[ ]')}mouse speed &nbsp;${k('Esc')}free the mouse</div>`]
+    const m = pilot.mode
+    if (m === 'landed') return ['landed', `<div>${k('Space')}lift off &nbsp;${k('E')}step out &nbsp;${k(', .')}time warp</div><div>${k('V')}camera &nbsp;${k('H')}hide HUD</div>`]
+    if (m === 'hover')
+      return ['hover', `<div>${k('W A S D')}drift &nbsp;${k('Space')}up &nbsp;${k('C')}down &nbsp;${k('⇧')}fast &nbsp;mouse: turn</div><div>${k('G')}flight mode &nbsp;${k('T')}autopilot &nbsp;${k('V')}camera &nbsp;${k('M')}map</div>`]
+    if (m === 'auto') return ['auto', `<div>${k('T')}cancel autopilot &nbsp;${k('V')}camera</div>`]
+    return ['flight', `<div>mouse: steer &nbsp;${k('W S')}speed &nbsp;${k('⇧')}boost &nbsp;${k('A D')}roll &nbsp;${k('X')}stop</div><div>${k('T')}autopilot &nbsp;${k('G')}hover (near the ground) &nbsp;${k(', .')}time warp &nbsp;${k('V')}camera &nbsp;${k('M')}map</div>`]
+  }
+
+  const slowHud = (warp: number) => {
+    showPause()
+    drawMap()
+    if (where === 'tour') hud.html('objective', '')
+    else {
+      const [text, on] = objective()
+      markOn = on
+      hud.html('objective', `<b>${step === 'free' ? 'FREE ROAM' : 'OBJECTIVE'}</b>${text}<span>${credits.toLocaleString()} cr</span>`)
+    }
+    const [key, html] = helpFor()
+    if (key !== helpKey) (helpKey = key), hud.html('help', html)
+    if (where === 'tour') {
+      hud.html('start', `<div>graduation flight over Aurelia · time-lapse ×${TOUR_WARP}</div><div><kbd>F</kbd>take the stick &nbsp; <kbd>B</kbd>begin over the Cistern &nbsp; <kbd>C</kbd>start in the city${saved ? ' &nbsp; <kbd>Enter</kbd>continue' : ''}</div>`)
+      hud.text('readout', '')
+      hud.text('mode', `tour · ${director.shot} cam`)
+    } else if (where === 'ship') {
+      const vr = pilot.vRel.length()
+      worldToBase(hero.position, _a)
+      _b.copy(hero.position).sub(vesk.pos).normalize()
+      const vs = pilot.vRel.dot(_b)
+      const lines = [
+        `SPEED  ${mps(vr).padEnd(11)}${pilot.mode === 'flight' ? `set ${mps(pilot.setSpeed)}` : ''}`,
+        `ALT    ${pilot.alt < 200e3 ? km(pilot.alt) : km(hero.position.distanceTo(vesk.pos)) + ' to Vesk'}`,
+        pilot.alt < 50e3 ? `V/S    ${mps(vs)}` : '',
+        `Δv     ${mps(pilot.dv)}`,
+        `WARP   ×${warp}${pilot.mode === 'auto' ? ' (auto)' : ''}${pilot.mode === 'auto' ? `   ETA ${duration(pilot.eta())}` : ''}`,
+        `DOSE   ${dose.toFixed(3)} mSv`,
+      ]
+      hud.text('readout', lines.filter(Boolean).join('\n'))
+      hud.text('mode', `${pilot.mode === 'auto' ? 'autopilot' : pilot.mode} · ${director.shot} cam`)
+    } else {
+      const v = Math.hypot(walker.vel.x, walker.vel.z)
+      const place = { outside: 'outside', lock: `airlock · ${Math.round(cistern.pressure)} kPa`, hab: 'surface hab', lift: `lift · ${Math.round(walker.pos.y - HAB.floor)} m`, cave: 'the Cistern' }[loc]
+      const lines = [`ON FOOT · ${place}`, `GAIT   ${walker.gait} · Froude ${walker.froude.toFixed(2)}`, `SPEED  ${mps(v)}`, `DOSE   ${dose.toFixed(3)} mSv`]
+      hud.text('readout', lines.join('\n'))
+      hud.text('mode', walker.firstPerson ? 'first person' : 'third person')
+    }
+    // the clock, and the sun as the Cistern sees it
+    _a.set(0, 1, 0).applyQuaternion(baseQuatWorld(_q))
+    const el = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(_a.dot(S), -1, 1)))
+    hud.text('clock', `${dateText(clock.t)} · Cistern sun ${el >= 0 ? '+' : ''}${el.toFixed(0)}°`)
+    // what E does
+    const act = where === 'foot' ? action() : where === 'ship' && pilot.mode === 'landed' ? 'exit' : undefined
+    const label = { board: 'board the ship', outer: 'cycle the airlock (out)', inner: 'cycle the airlock (in)', lift: cistern.liftMoving ? 'lift moving…' : 'ride the lift', wren: 'talk to WREN', exit: 'step out', recorder: "pull KESTREL's recorder" }
+    hud.html('prompt', act ? `<kbd>E</kbd>${label[act]}` : '')
+    // the perf overlay
+    if (document.body.classList.contains('perf')) {
+      const r = perf.report() as Record<string, number>
+      hud.text('perf', `fps ${r.fps}  p99 ${r.p99} ms  max ${r.max}\nover 17 ms: ${r.over17}/${r.frames}\ndraws ${r.draws}  tris ${(r.triangles / 1e6).toFixed(2)}M\nprograms ${r.programs}  textures ${r.textures}\nterrain tiles ${terrain.stats.tiles} (L${terrain.stats.level}) · building ${terrain.stats.building}`)
+    }
+  }
+
+  // How much of the sun is in view (for the lens): on screen, and not behind a body. Camera-relative.
+  const fwd = new THREE.Vector3()
+  const block = (c: THREE.Vector3, r: number) => {
+    _d.copy(c).sub(camWorld)
+    const t = _d.dot(S)
+    if (t <= 0) return 1
+    const miss = Math.sqrt(Math.max(_d.lengthSq() - t * t, 0))
+    return THREE.MathUtils.smoothstep(miss, r * 0.995, r * 1.03)
+  }
+  const sunVisibility = (enclosed: boolean) => {
+    if (enclosed) return 0
+    fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
+    if (fwd.dot(S) < 0.2) return 0
+    sunAt.copy(S).multiplyScalar(SKY_DIST).project(camera)
+    if (Math.abs(sunAt.x) > 1.15 || Math.abs(sunAt.y) > 1.15) return 0
+    const seenAmt = THREE.MathUtils.smoothstep(1.15 - Math.max(Math.abs(sunAt.x), Math.abs(sunAt.y)), 0, 0.25)
+    return seenAmt * block(aurelia.pos, AURELIA.radius) * block(vesk.pos, VESK.radius * 0.995)
+  }
+
+  // the sun's height over the local horizon at a world point near Vesk (1 well up, 0 set)
+  const sunUp = (p: THREE.Vector3) => {
+    _d.copy(p).sub(vesk.pos).normalize()
+    return THREE.MathUtils.smoothstep(_d.dot(S), -0.03, 0.05)
+  }
+
+  // Is a point (base frame) in the sun's shadow: behind one of the old town's walls or domes, or a rise in the ground
+  // toward the sun? (For your eyes' adaptation: 10 times a second, ~170 boxes and a few ground samples.)
+  const _eye = new THREE.Vector3()
+  let slab0 = 0, slab1 = 0
+  const slab = (o: number, d: number, lo: number, hi: number) => {
+    if (Math.abs(d) < 1e-9) {
+      if (o < lo || o > hi) slab0 = Infinity
+      return
+    }
+    const a = (lo - o) / d, c = (hi - o) / d
+    slab0 = Math.max(slab0, Math.min(a, c))
+    slab1 = Math.min(slab1, Math.max(a, c))
+  }
+  const _sun = new THREE.Vector3()
+  const inShade = (p: THREE.Vector3) => {
+    _sun.copy(S).applyQuaternion(baseQuatWorld(_q).invert())
+    if (_sun.y <= 0) return true
+    const dx = _sun.x, dy = _sun.y, dz = _sun.z
+    for (const b of w.townBoxes) {
+      // slab test along the ray toward the sun
+      slab0 = 0
+      slab1 = 3000
+      slab(p.x, dx, b.x0, b.x1)
+      slab(p.y, dy, b.y0, b.y1)
+      slab(p.z, dz, b.z0, b.z1)
+      if (slab0 <= slab1) return true
+    }
+    for (const c of w.townDiscs) {
+      // closest approach of the ray to the cylinder's axis, in plan
+      const h = Math.hypot(dx, dz)
+      if (h < 1e-6) continue
+      const ex = c.x - p.x, ez = c.z - p.z
+      const t = (ex * dx + ez * dz) / (h * h)
+      if (t < 0) continue
+      const mx = p.x + dx * t - c.x, mz = p.z + dz * t - c.z
+      if (mx * mx + mz * mz > c.r * c.r) continue
+      const y = p.y + dy * t
+      if (y > c.y0 && y < c.y1) return true
+    }
+    for (const t of RISE) if (groundY(p.x + dx * t, p.y + dy * t, p.z + dz * t) > p.y + dy * t) return true
+    return false
+  }
+
+  // ---- Ren and Teo, flying patrol circuits over the Cistern and the old town (kinematic, in the base frame)
+  const PATROL = [
+    { cx: -1300, cz: -300, r: 1900, h: 650, v: 150, dir: 1 },
+    { cx: -800, cz: 400, r: 2700, h: 950, v: 190, dir: -1 },
+  ]
+  const CHATTER: [string, string][] = [
+    ['REN', 'Look who finally made it to Vesk. Teo and I have been flying circles over the Cistern for an hour.'],
+    ['TEO', "It's called a patrol, Ren. Welcome down, hotshot. Try not to land on WREN."],
+    ['REN', "If you get bored, the old town's lights are two kilometres west of the pad. Two thousand people under two metres of dirt, complaining about all of it."],
+    ['TEO', "Neis keeps asking us to fly the gap in the Shoals. I keep telling him the Combine doesn't pay for ghosts."],
+    ['REN', 'Do you ever look at the Shoals at night and think one of the stars is in the wrong place?'],
+  ]
+  let chatT = 25, chatN = 0
+  const _pq = new THREE.Quaternion()
+  const patrol = (dt: number) => {
+    worldToBase(camWorld, _a)
+    const near = _a.lengthSq() < 80e3 * 80e3
+    for (let i = 0; i < wings.length; i++) {
+      const s = wings[i], P = PATROL[i]
+      s.group.visible = near
+      for (const tr of s.trails) tr.mesh.visible = false
+      if (!near) continue
+      const ang = (P.dir * P.v * clock.t) / P.r + i * 2.1
+      _a.set(P.cx + Math.cos(ang) * P.r, P.h + 60 * Math.sin(ang * 3), P.cz + Math.sin(ang) * P.r)
+      baseToWorld(_a, s.position)
+      // nose along the circle, banked into it
+      _b.set(-Math.sin(ang), 0, Math.cos(ang)).multiplyScalar(P.dir) // forward
+      _c.set(P.cx - _a.x, 0, P.cz - _a.z).normalize().multiplyScalar(0.32).add(UP).normalize() // up, leaning in
+      _d.copy(_b).negate() // back (+z)
+      const right = _a.crossVectors(_c, _d).normalize()
+      _c.crossVectors(_d, right)
+      _pq.setFromRotationMatrix(_m.makeBasis(right, _c, _d))
+      s.quaternion.copy(baseQuatWorld(_q)).multiply(_pq)
+      vesk.surfaceVel(s.position, s.velocity).add(_b.applyQuaternion(_q).multiplyScalar(P.v))
+      s.throttle = 0.9
+      s.belly = 0
+    }
+    // the radio, now and then, while you're near the Cistern
+    if (near && where !== 'tour' && chatN < CHATTER.length && (chatT -= dt) < 0) {
+      chatT = 70
+      hud.say(...CHATTER[chatN++], 8)
+    }
+  }
+
+  // ---- the Glint: the near mouth rides round with the Shoals; fly in and you come out at Cinder
+  let realm: 'home' | 'cinder' = 'home'
+  let away = 0 // real seconds at Cinder, this trip
+  let grace = 0 // s after coming through, before a mouth can take you again
+  const _ap = new THREE.Vector3()
+  const glintApproach = () => {
+    glintAt(clock.t, glintAp)
+    return glintAp.addScaledVector(_ap.copy(glintAp).normalize(), 1500)
+  }
+  // near the Glint (or at Cinder) the flight computer flies relative to it, not to Vesk
+  pilot.local = (p, out) => (realm === 'cinder' ? (out.set(0, 0, 0), true) : p.distanceTo(glintPos) < 60e3 ? (glintVel(clock.t, out), true) : false)
+  const flash = document.getElementById('flash')!
+  // what's shown, and where the light comes from, on each side
+  const setRealm = (to: 'home' | 'cinder') => {
+    realm = to
+    const home = to === 'home'
+    planet.group.visible = rocks.group.visible = w.veskGroup.visible = w.sky.group.visible = w.glint.visible = home
+    w.cinder.group.visible = !home
+    scene.background = home ? w.homeSky : w.farSky
+    lights.sunLight.color.set(home ? 0xfff2e2 : 0xffc88a)
+    lights.sunLight.position.copy(home ? S : _d.copy(HOLE).normalize())
+  }
+  const travel = (to: 'home' | 'cinder') => {
+    const from = realm === 'home' ? glintPos : CINDER, into = to === 'home' ? glintPos : CINDER
+    const vFrom = realm === 'home' ? glintVel(clock.t, glintV) : ZERO
+    const vRel = _a.copy(hero.velocity).sub(vFrom)
+    const dir = _b.copy(vRel.lengthSq() > 1 ? vRel : _c.copy(hero.position).sub(from)).normalize()
+    hero.position.copy(into).addScaledVector(dir, GLINT_R + 90)
+    hero.velocity.copy(vRel).add(to === 'home' ? glintVel(clock.t, _c) : ZERO)
+    grace = 3
+    flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 2200, easing: 'ease-out' })
+    sound.reveal()
+    setRealm(to)
+    const home = to === 'home'
+    if (!home) {
+      away = 0
+      if (step !== 'cinder' && step !== 'free') advance('cinder')
+      once('cinder', () => {
+        hud.say('', "SHIP · No stars I know. Clock rate 0.95 of Aurelia standard. Position: unknown.", 7)
+        hud.say('', 'SHIP · Gravitational source 290,000 km off, about ten million suns. It is not emitting anything. Its disk is.', 8)
+        hud.say('', 'SHIP · Structures 1.6 km off. Not ours.', 6)
+      })
+    } else if (step === 'cinder') {
+      const ship = away * CLOCK_RATE
+      hud.say('VARGA', `You were gone ${duration(away)}. WREN's clock agrees. Yours says ${duration(ship)}.`, 8)
+      hud.say('NEIS', "Five percent slow. Its far mouth sits deep in that hole's well. Ilse, it's a door, and it's a clock. Someone built this.", 9)
+      hud.say('REN', "And I'm going through next. Don't argue.", 6)
+      hud.say('', 'END OF THE PROLOGUE · the Glint is open. Free roam: the town, the gates, the Shoals.', 10)
+      pay(1000, 'first through the Glint')
+      advance('free')
+    }
+  }
+  const glints = (dt: number) => {
+    grace = Math.max(0, grace - dt)
+    if (realm === 'cinder') away += dt
+    if (where !== 'ship') return
+    if (realm === 'home') {
+      const d = hero.position.distanceTo(glintPos)
+      if (d < 6000 && (step === 'glint' || step === 'cinder'))
+        once('glint-seen', () => {
+          sound.reveal()
+          hud.say('NEIS', "There. Three hundred metres across, and the stars inside it are wrong. That isn't our sky.", 8)
+          hud.say('VARGA', 'Pilot, hold position. That is an order I would like you to think about.', 7)
+          hud.say('REN', 'Or don\'t think about it. One of us has to go and look.', 6)
+        })
+      if (d < GLINT_R * 0.9 && grace === 0) travel('cinder')
+    } else if (hero.position.distanceTo(CINDER) < GLINT_R * 0.9 && grace === 0) travel('home')
+  }
+
+  // ---- the frame
+  let last = 0
+  let lastP = 101
+  let markOn = false
+  let sunSeen = 0
+  let exposure = 1
+  let shaded = false
+  let domeIn = 0 // how far inside the dome the eye is (0 outside, 1 in)
+  let fpsT = 0, fpsN = 0
+  const toWarp = (warp: number) => (clock.warp = warp)
+
+  hud.show('start', true)
+  if (new URLSearchParams(location.search).has('town')) townStart()
+  let frames = 0
+
+  renderer.setAnimationLoop(t => {
+    // at most 60 frames a second: a 120 Hz screen would otherwise draw twice as often for nothing
+    if (last && t - last < 10) return
+    if (last) quality.tick(t - last), perf.frame(t - last)
+    if (++frames === 90) perf.arm() // the post passes compile on the first frames; after that, nothing should
+    const dtReal = paused ? 0 : last ? Math.min((t - last) / 1000, 0.05) : 1 / 60
+    last = t
+    const time = t / 1000
+
+    // -- the universe clock
+    let warp = 1
+    if (where === 'tour') warp = TOUR_WARP
+    else if (where === 'ship') {
+      if (pilot.mode === 'auto') {
+        const d = hero.position.distanceTo(pilot.target ? pilot.target() : holdPoint())
+        warp = WARPS[d > 1e6 ? 3 : d > 6e4 ? 2 : d > 4e3 ? 1 : 0] // real time only for the last few kilometres
+      } else if (pilot.mode === 'landed') warp = WARPS[warpWant]
+      else if (pilot.mode === 'flight') warp = WARPS[Math.min(warpWant, pilot.alt > 5e5 ? 3 : pilot.alt > 5e4 ? 2 : pilot.alt > 5e3 ? 1 : 0)]
+    }
+    if (realm === 'cinder') warp = 1
+    toWarp(warp)
+    const dtSim = dtReal * clock.warp
+    clock.dt = dtSim
+    clock.real = dtReal
+    clock.t += dtSim
+    updateSystem(clock.t)
+    glintAt(clock.t, glintPos)
+    w.glint.position.copy(glintPos)
+
+    // -- whatever you're driving
+    frameVel.set(0, 0, 0)
+    if (where === 'tour' || peel >= 0) {
+      if (where === 'tour') {
+        if (hero.position.distanceTo(route[wp]) < 160e3) wp = (wp + 1) % route.length
+        steerToward(hero, route[wp], spinWant, 1.6)
+        integrate(hero, spinWant, CRUISE, dtReal, dtSim)
+        avoid(hero, aurelia.pos, AURELIA.radius + 22e3)
+        hero.throttle = 0.6
+      }
+      // wingmen: in formation (kinematic, with a little life), then peeling away when you take the stick
+      fwd.set(0, 0, -1).applyQuaternion(hero.quaternion)
+      for (let i = 0; i < wings.length; i++) {
+        const s = wings[i]
+        if (peel < 0) {
+          _a.copy(SLOTS[i]).add(_b.set(Math.sin(time * 0.7 + i * 2) * 0.6, Math.sin(time * 0.53 + i) * 0.4, 0)).applyQuaternion(hero.quaternion)
+          s.position.copy(hero.position).add(_a)
+          s.quaternion.slerp(hero.quaternion, 1 - Math.exp(-dtReal * 3))
+          s.velocity.copy(hero.velocity)
+          s.throttle = hero.throttle
+        } else if (s.group.visible) {
+          _q.setFromAxisAngle(_a.set(0, 1, 0).applyQuaternion(s.quaternion), (i ? -0.12 : 0.12) * dtReal)
+          s.quaternion.premultiply(_q)
+          s.velocity.applyQuaternion(_q).multiplyScalar(1 + dtReal * 0.4)
+          s.position.addScaledVector(s.velocity, dtSim)
+          s.throttle = 1.4
+          if (peel > 20) {
+            s.group.visible = false
+            for (const tr of s.trails) tr.mesh.visible = false
+          }
+        }
+      }
+      if (peel >= 0) peel += dtReal
+    }
+    if (where !== 'tour' && peel > 20) patrol(dtReal)
+    controls.take(look)
+    if (where === 'ship') {
+      const fast = controls.shift
+      input.fast = fast
+      const rate = dtReal > 0 ? 1 / dtReal : 0
+      if (pilot.mode === 'flight') {
+        // the mouse turns the ship like it turns your head (rates, so the nose stops when the mouse does)
+        input.spin.set(
+          THREE.MathUtils.clamp(-look.y * rate * 0.85, -2.4, 2.4),
+          THREE.MathUtils.clamp(-look.x * rate * 0.85, -1.9, 1.9),
+          (k('KeyA') - k('KeyD') + k('KeyQ') - k('KeyE')) * 1.9,
+        )
+        const ds = k('KeyW') - k('KeyS')
+        if (ds) pilot.setSpeed = THREE.MathUtils.clamp(pilot.setSpeed + ds * (30 + pilot.setSpeed * 0.9) * dtReal, 0, 20000)
+        if (fast && pilot.boost < 0.05) sound.boostKick()
+        pilot.boost += ((fast ? 1 : 0) - pilot.boost) * (1 - Math.exp(-dtReal * (fast ? 3 : 2)))
+      } else {
+        pilot.boost *= Math.exp(-dtReal * 3)
+        input.fwd = k('KeyW') - k('KeyS')
+        input.right = k('KeyD') - k('KeyA')
+        input.up = k('Space') - k('KeyC')
+        input.yaw = THREE.MathUtils.clamp((look.x * rate) / 0.9, -3, 3)
+      }
+      pilot.update(input, dtReal, dtSim)
+      glints(dtReal)
+      gates(time)
+      pilot.nearVelocity(frameVel)
+      // refuel on the pad
+      if (pilot.mode === 'landed') {
+        worldToBase(hero.position, _a)
+        if (Math.hypot(_a.x, _a.z) < PAD.r && pilot.dv < DV_FULL) {
+          pilot.dv = Math.min(DV_FULL, pilot.dv + 4000 * dtSim)
+          if (pilot.dv >= DV_FULL && !refuelled) (refuelled = true), hud.say('WREN', 'Tanks full.', 3)
+        }
+      }
+    }
+    if (where === 'foot') {
+      // the parked ship rides with Vesk while you're away from it (Vesk moves at 300 m/s round Aurelia)
+      pilot.update(idle, dtReal, dtSim)
+      walkInput.fwd = k('KeyW') - k('KeyS') + k('ArrowUp') - k('ArrowDown')
+      walkInput.right = k('KeyD') - k('KeyA') + k('ArrowRight') - k('ArrowLeft')
+      walkInput.fast = controls.shift
+      walkInput.slow = k('KeyC') > 0
+      walkInput.look.x += look.x
+      walkInput.look.y += look.y
+      loc = cistern.where(walker.pos)
+      walkWorld.pressurised = loc === 'hab' || loc === 'lift' || loc === 'cave' || (loc === 'lock' && cistern.pressure > 90)
+      walker.update(walkInput, dtReal, walkWorld)
+      if (step === 'town' && Math.hypot(walker.pos.x - w.townPos.x, walker.pos.z - w.townPos.z) < 48) {
+        hud.say('VARGA', "Welcome to Vesk Station. Forty years old, two thousand people, and the shielding's failing a little more every year. That's why we're digging the Cistern.", 10)
+        hud.say('REN', "Told you it was a dump. A cosy dump. Teo's buying.", 6)
+        hud.say('NEIS', "Pilot, when you've a moment: KESTREL's maps put the gap in the Shoals 1,370 km out from Aurelia. I'd very much like someone to go and look.", 10)
+        pay(300, 'reached Vesk Station')
+        advance('glint')
+      }
+      if (step === 'ice') {
+        const i = nearestIce(walker.pos)
+        if (i >= 0 && props.icePos[i].distanceTo(walker.pos) < 2.2) {
+          props.takeIce(i)
+          const n = props.taken.filter(Boolean).length
+          pay(60, `ice core ${n}/${ICE_N}`)
+          if (n === ICE_N) {
+            hud.say('VARGA', 'Seven cores: a week of water for the Cistern. Good work.', 6)
+            hud.say('NEIS', "Now a favour. KESTREL died halfway along my survey line. Fly the rest for me: ten gates from the wreck back to your pad, low and steady. Quick is good; the rim's shadow is moving.", 11)
+            advance('survey')
+          }
+        }
+      }
+      loc = cistern.where(walker.pos)
+      if (loc !== lastLoc) {
+        if (loc === 'hab') once('hab', () => hud.say('WREN', 'Welcome in. The lift at the far end goes down to the Cistern.', 6))
+        if (loc === 'cave')
+          once('cave', () =>
+            hud.say('VARGA', "Welcome to the Cistern, pilot. Sixty metres of basalt over your head. Up top you'd take a year of Aurelia's radiation every two days; down here it's about what you'd get at home.", 11),
+          )
+        if (lastLoc === 'lock' && loc === 'hab') autosave('airlock')
+        lastLoc = loc
+      }
+    } else loc = 'outside'
+    cistern.update(dtReal, _c.copy(S).applyQuaternion(baseQuatWorld(_q).invert()))
+
+    // -- the dose ledger (mSv/h, PLAN.md §5.6)
+    const perHour =
+      where === 'tour' ? 0
+      : where === 'foot' ? (loc === 'outside' ? DOSE.surface : loc === 'cave' || (loc === 'lift' && walker.pos.y < -10) ? DOSE.deep : DOSE.thinCover)
+      : hero.position.distanceTo(aurelia.pos) < AURELIA.radius * 3 ? DOSE.aurelia
+      : DOSE.space * 0.8
+    dose += (perHour * dtSim) / 3600
+
+    // -- the camera, in world coordinates (float64)
+    const enclosed = where === 'foot' && (loc === 'hab' || loc === 'cave' || loc === 'lift' || (loc === 'lock' && cistern.outer.open < 0.05))
+    if (where === 'foot') {
+      walker.camera(_a, camQuat)
+      if (!walker.firstPerson && loc === 'outside') _a.y = Math.max(_a.y, groundY(_a.x, _a.y + 3, _a.z) + 0.4)
+      baseToWorld(_a, camWorld)
+      camQuat.premultiply(baseQuatWorld(_q))
+      camera.quaternion.copy(camQuat)
+      camera.up.set(0, 1, 0).applyQuaternion(baseQuatWorld(_q))
+    } else {
+      // trails and the fly-by camera are dragged along with motion faster than SHOW_SPEED (see Trail.push)
+      shown.copy(hero.velocity).sub(frameVel)
+      const d = shown.length() * dtSim, cap = SHOW_SPEED * dtReal
+      drag.copy(shown).multiplyScalar(d > cap ? dtSim * (1 - cap / d) : 0).addScaledVector(frameVel, dtSim)
+      const showSpeed = Math.min(shown.length() * clock.warp, SHOW_SPEED)
+      _b.copy(hero.position).sub(vesk.pos).normalize()
+      director.update(hero, dtReal, pilot.boost, showSpeed, drag, pilot.alt < 30e3 && where === 'ship' ? _b : undefined)
+      camWorld.copy(camera.position)
+      // never under the ground
+      if (where === 'ship' && pilot.alt < 2000) {
+        vesk.toBody(camWorld, _a)
+        const r = terrain.heightAt(_a.x, _a.y, _a.z) + 1.2
+        if (_a.length() < r) vesk.toWorld(_a.setLength(r), camWorld)
+      }
+    }
+    if (frozen) {
+      camera.position.copy(frozen.from)
+      camera.up.copy(frozen.up)
+      camera.lookAt(frozen.at)
+      camWorld.copy(frozen.from)
+    }
+    camera.position.set(0, 0, 0)
+    root.position.copy(camWorld).negate()
+    const fov = where === 'foot' ? (walker.firstPerson ? 75 : 62) : 62 + pilot.boost * 16
+    if (Math.abs(camera.fov - fov) > 0.01) (camera.fov += (fov - camera.fov) * (1 - Math.exp(-dtReal * 4))), camera.updateProjectionMatrix()
+
+    // -- the world, now the camera's where it is
+    w.veskGroup.position.copy(vesk.pos)
+    w.veskGroup.quaternion.copy(vesk.quat)
+    for (const s of ships) s.animate(time, camWorld, drag)
+    scene.updateMatrixWorld()
+    camera.updateMatrixWorld()
+
+    planet.group.visible = rocks.group.visible = terrain.mesh.visible = cistern.exterior.visible = !enclosed && realm === 'home'
+    w.sky.group.visible = !enclosed && realm === 'home'
+    _a.copy(camWorld)
+    worldToBase(_a, _b)
+    const nearBase = _b.lengthSq() < 25e6 // within 5 km: the Cistern, the wreck and the old town
+    w.town.group.visible = !enclosed && _b.lengthSq() < 60e3 * 60e3
+    w.town.update(time, dtReal)
+    domeIn = updateAir(w.town.group, w.town.group.visible && nearBase && realm === 'home', time)
+    {
+      // the dome's sky and its grass only from under it (from outside, through the glass, you see the town)
+      const e = airUniforms.uEye.value, near = airUniforms.uDomeOn.value > 0 && Math.hypot(e.x, e.z) < DOME.r + 40 && e.y < 160
+      w.town.dome.sky.visible = domeIn > 0
+      // (from well inside, the only sky beyond the dome's own is through its gates, seen through all its air: the haze)
+      const bg = domeIn > 0.999 ? airUniforms.uHaze.value : realm === 'home' ? w.homeSky : w.farSky
+      if (scene.background !== bg) scene.background = bg
+      w.meadow.visible = near
+      if (near) updateMeadow(e)
+      if (domeIn > 0 || near) w.town.trees.update(e)
+      airUniforms.uPush.value.set(e.x, e.z, 0.9, where === 'foot' ? 1.1 : 0)
+    }
+    if (realm === 'cinder') w.cinder.update(time), w.cinder.faceHalo(camera.quaternion)
+    else (w.glint.material as THREE.ShaderMaterial).uniforms.uTime.value = time
+    cistern.interior.visible = where === 'foot' && (loc !== 'outside' || (_b.x > 20 && _b.x < 40 && Math.abs(_b.z) < 12))
+    // the sun's shadows, when you're near enough the ground on Vesk for them to matter and the sun's up there
+    const shadowsOn = !enclosed && realm === 'home' && camWorld.distanceTo(vesk.pos) < VESK.radius + 6000 && sunUp(camWorld) > 0
+    terrain.keep = shadowsOn ? 450 : 0
+    terrain.enclosed = domeIn > 0.999 // (see Terrain.windows)
+    terrain.update(vesk.toBody(camWorld, _a), vesk.quat, _b.copy(vesk.pos).sub(camWorld), camera)
+    // rocks on the ground near you; few and small on the Cistern's graded apron and the town's streets
+    w.scatter.update(camera.projectionMatrix.elements[5] * renderer.domElement.height * 0.5)
+    w.scatter.clear(0, w.baseGroup.localToWorld(_clr.set(30, 0, 20)), 70, 150, 0.12, 0.05)
+    w.scatter.clear(1, w.baseGroup.localToWorld(_clr.copy(w.townPos)), 400, 470, 0.15, 0.05)
+    w.terrain.uniforms.uTown.value.set(_clr.x, _clr.y, _clr.z, 400)
+    // boulders round you near the base (on foot, or flying low over it)
+    worldToBase(camWorld, _bld)
+    w.boulders.update(_bld, realm === 'home' && !enclosed && Math.hypot(_bld.x, _bld.z) < 6000 && _bld.y < 800, groundY)
+    planet.update(system.aureliaSpin, system.cloudSpin, camera, S)
+    rocks.update(dtReal, clock.t)
+    cistern.lamps.update(nearBase)
+
+    // -- light
+    const tu = terrain.uniforms
+    tu.uSun.value.copy(S)
+    tu.uShine.value.copy(aurelia.pos).sub(vesk.pos).normalize()
+    // Aurelia-shine on Vesk: brightest when Aurelia is full as seen from Vesk (Vesk on the night side). Boosted well
+    // past the real ~1e-4 of sunlight so the night ground reads at all.
+    const full = (1 - _a.copy(vesk.pos).sub(aurelia.pos).normalize().dot(S)) / 2
+    tu.uShineCol.value.set(0.35, 0.55, 0.9).multiplyScalar(0.025 * full)
+    baseLight.uSun.value.copy(S)
+    _a.set(0, 1, 0).applyQuaternion(baseQuatWorld(_q))
+    baseLight.uSunI.value = THREE.MathUtils.smoothstep(_a.dot(S), -0.03, 0.05)
+    baseLight.uUp.value.copy(_a)
+    airUniforms.uDay.value = THREE.MathUtils.smoothstep(_a.dot(S), -0.06, 0.12) // (the dome's sky follows the sun)
+    const nearV = camWorld.distanceTo(vesk.pos) < VESK.radius + 30e3
+    lights.sunLight.intensity = enclosed ? 0 : 3.2 * (nearV ? sunUp(camWorld) : 1)
+    lights.ambient.intensity = enclosed ? 0.9 : 0.4
+    const focus = where === 'foot' ? baseToWorld(walker.pos, _c) : hero.position
+    _a.copy(focus).sub(aurelia.pos)
+    const dA = _a.length()
+    _a.divideScalar(dA)
+    lights.shine.position.copy(_a).negate()
+    lights.shine.intensity = enclosed ? 0 : Math.max(0, _a.dot(S) * 0.8 + 0.15) * Math.min(1, (AURELIA.radius / dA) ** 2 * 2.5) * 1.6
+    lights.fill.position.copy(camWorld).sub(focus).normalize()
+    if (lights.fill.position.lengthSq() < 0.5) lights.fill.position.set(0, 1, 0)
+    lights.fill.intensity = enclosed ? 0.35 : 0.75
+
+    // -- effects
+    const st = w.sky.stars.material as THREE.ShaderMaterial
+    st.uniforms.pixelRatio.value = quality.ratio
+    st.uniforms.time.value = time
+    // Your eyes (or the visor's camera): standing in shade they open up over a second or two. And by day on the
+    // surface, exposed for sunlit ground, the sky is black: the stars and the Milky Way are far too faint to show.
+    // (under the dome there's a sky to light the shade: no need)
+    const wantExp = where === 'foot' && !enclosed && loc === 'outside' && shaded && domeIn < 0.5 ? 1.3 : 1
+    exposure += (wantExp - exposure) * (1 - Math.exp(-dtReal * 1.4))
+    finish.uniforms.toneMappingExposure.value = exposure
+    finish.uniforms.uLook.value = domeIn
+    // (under the dome light is in Small Magic's units times K: what glows there is K times as bright)
+    bloom.threshold = 2.2 * (1 + (K - 1) * domeIn)
+    const day = realm === 'home' ? sunUp(camWorld) * (1 - THREE.MathUtils.smoothstep(camWorld.distanceTo(vesk.pos) - VESK.radius, 3000, 40000)) : 0
+    st.uniforms.gain.value = 1 - 0.96 * day
+    scene.backgroundIntensity = 1 - 0.96 * day
+    ;(w.sky.sun.material as THREE.ShaderMaterial).uniforms.time.value = time
+    w.sky.sun.quaternion.copy(camera.quaternion)
+    shown.copy(hero.velocity).sub(frameVel)
+    if (shown.lengthSq() > 1e-6) shown.setLength(Math.min(shown.length() * clock.warp, SHOW_SPEED))
+    motes.lines.visible = where !== 'foot' && pilot.alt > 400
+    motes.update(camWorld, shown)
+    // dust kicked up under the ship
+    if (where === 'ship' && pilot.alt < 40 && hero.belly > 0.02) {
+      _a.copy(hero.position).sub(vesk.pos)
+      vesk.dirToBody(_a, _b).normalize()
+      const r = terrain.heightAt(_b.x, _b.y, _b.z)
+      _a.setLength(r).add(vesk.pos).sub(camWorld)
+      _b.copy(hero.position).sub(vesk.pos).normalize()
+      const k = 1 - pilot.alt / 40
+      plume.update(dtReal, _a, _b, Math.min(1, hero.belly) * k * k, sunUp(hero.position), VESK.gravity)
+    } else plume.update(dtReal, _a.set(0, 0, 0), UP, 0, 0, VESK.gravity)
+
+    // the lens
+    sunSeen += (sunVisibility(enclosed || loc !== 'outside' || realm === 'cinder') - sunSeen) * (1 - Math.exp(-dtReal * 10))
+    finish.uniforms.sun.value.set(sunAt.x * 0.5 + 0.5, sunAt.y * 0.5 + 0.5)
+    finish.uniforms.sunSeen.value = sunSeen
+    finish.uniforms.tDepth.value = composer.readBuffer.depthTexture
+    finish.uniforms.uTexel.value.set(1 / composer.readBuffer.width, 1 / composer.readBuffer.height)
+    finish.uniforms.uProj.value.set(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5])
+    finish.uniforms.uNearFar.value.set(camera.near, camera.far)
+    finish.uniforms.time.value = time % 100
+    finish.uniforms.aspect.value = innerWidth / innerHeight
+
+    renderer.info.reset()
+    if (shadowsOn) w.shadows.render(renderer, scene, camWorld, _a.set(0, 0, -1).applyQuaternion(camera.quaternion))
+    else w.shadows.off()
+    composer.render(dtReal)
+
+    // -- sound (through the hull or the suit: there's no air outside)
+    const inShip = where === 'ship'
+    sound.engine(inShip ? hero.throttle : 0, inShip ? hero.belly : 0, inShip ? pilot.boost : 0)
+    sound.suit(where === 'foot', walker.exertion)
+    sound.hiss(dtReal > 0 ? Math.min(1, Math.abs(cistern.pressure - lastP) / dtReal / 14) : 0)
+    lastP = cistern.pressure
+    sound.hum(cistern.liftMoving && where === 'foot' ? 1 : 0)
+
+    // -- HUD
+    hud.update(dtReal)
+    if (where !== 'tour' && markOn) {
+      // the objective's marker on your visor
+      ;(targetWorld ? _a.copy(target) : baseToWorld(target, _a)).sub(camWorld)
+      const dist = _a.length()
+      _a.project(camera)
+      const on = _a.z < 1 && Math.abs(_a.x) < 1.05 && Math.abs(_a.y) < 1.05 && dist > 3
+      const name = realm === 'cinder' ? 'THE FAR MOUTH' : { land: 'CISTERN PAD', wren: 'WREN', kestrel: 'KESTREL', ice: 'ICE', survey: `GATE ${gateNext + 1}`, town: 'VESK STATION', glint: 'THE GAP', cinder: 'THE GLINT', free: '' }[step]
+      hud.marker(on, ((_a.x + 1) / 2) * innerWidth, ((1 - _a.y) / 2) * innerHeight, `${name} · ${dist < 1000 ? Math.round(dist) + ' m' : km(dist)}`)
+    } else hud.marker(false)
+    fpsN++
+    fpsT += dtReal
+    if (fpsT > 0.5) {
+      hud.text('stats', `${Math.round(fpsN / fpsT)} fps · ${quality.ratio.toFixed(2)}x · ${renderer.info.render.calls} draws`)
+      fpsN = fpsT = 0
+    }
+    if ((hudT += dtReal) > 0.1) {
+      hudT = 0
+      shaded = where === 'foot' && inShade(_eye.copy(walker.pos).setY(walker.pos.y + 1.6))
+      slowHud(clock.warp)
+    }
+  })
+}

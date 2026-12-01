@@ -1,7 +1,11 @@
 import * as THREE from 'three'
 import { LOGDEPTH_FRAG, LOGDEPTH_FRAG_PARS, LOGDEPTH_VERT, LOGDEPTH_VERT_PARS } from './glsl'
 
-// Fine dust in a box that wraps round the camera: streaks that stretch with your speed, so you feel it.
+// Fine dust in a box that wraps round the camera: streaks that stretch with your speed, so you feel it. The camera
+// sits at the origin (floating origin): the box is wrapped by the camera's world position, taken mod the box in
+// float64 so the shader's numbers stay small.
+const wrap = (v: number, box: number) => v - Math.floor(v / box) * box
+
 export function dust(count = 1100, box = 260) {
   const pos = new Float32Array(count * 2 * 3), tail = new Float32Array(count * 2)
   for (let i = 0; i < count; i++) {
@@ -25,8 +29,8 @@ export function dust(count = 1100, box = 260) {
       uniform vec3 origin, velocity;
       varying float vA;
       void main() {
-        vec3 p = mod(position - origin, box) - box * 0.5 + origin;
-        float d = length(p - origin) / (box * 0.5);
+        vec3 p = mod(position - origin, box) - box * 0.5;
+        float d = length(p) / (box * 0.5);
         p -= velocity * 0.025 * tail;
         vA = (1.0 - smoothstep(0.5, 1.0, d)) * smoothstep(0.03, 0.12, d) * (1.0 - tail * 0.9);
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -44,8 +48,9 @@ export function dust(count = 1100, box = 260) {
   lines.frustumCulled = false
   return {
     lines,
-    update(camera: THREE.Camera, velocity: THREE.Vector3) {
-      u.origin.value.copy(camera.position)
+    // `cam`: the camera's world position; `velocity`: what to show (capped: real speeds are kilometres a second)
+    update(cam: THREE.Vector3, velocity: THREE.Vector3) {
+      u.origin.value.set(wrap(cam.x, box), wrap(cam.y, box), wrap(cam.z, box))
       u.velocity.value.copy(velocity)
     },
   }

@@ -115,8 +115,8 @@ export function belt(center: THREE.Vector3, inner: number, outer: number, count:
   const shapes = [new THREE.Vector3(1.3, 0.85, 0.95), new THREE.Vector3(1, 1, 1), new THREE.Vector3(1.6, 0.7, 0.8), new THREE.Vector3(1.1, 0.95, 0.7)]
   // Two tiers: a few big rocks finely shaped, many small ones coarse (you never see them up close for long).
   const tiers = [
-    { count: Math.round(count * 0.06), detail: 9, size: () => 6 + Math.pow(Math.random(), 2) * 22 },
-    { count: Math.round(count * 0.94), detail: 3, size: () => 0.4 + Math.pow(Math.random(), 3) * 5 },
+    { count: Math.round(count * 0.06), detail: 9, size: () => 6000 + Math.pow(Math.random(), 2) * 22000 },
+    { count: Math.round(count * 0.94), detail: 3, size: () => 400 + Math.pow(Math.random(), 3) * 5000 },
   ]
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3(), e = new THREE.Euler()
   const tint = new THREE.Color()
@@ -132,10 +132,11 @@ export function belt(center: THREE.Vector3, inner: number, outer: number, count:
         for (;;) {
           a = Math.random() * Math.PI * 2
           r = inner + (outer - inner) * (0.5 + (Math.random() + Math.random() + Math.random() - 1.5) / 3)
+          if (Math.abs(r - 1_370e3) < 30e3) continue // the lane the Glint keeps clear (space/glint.ts)
           const clump = 0.5 + 0.5 * Math.sin(a * 7 + Math.sin(a * 3) * 2) * Math.sin(a * 13 + 1)
           if (Math.random() < 0.25 + 0.75 * clump) break
         }
-        const y = (Math.random() + Math.random() + Math.random() - 1.5) * 28
+        const y = (Math.random() + Math.random() + Math.random() - 1.5) * 28_000
         pos.set(Math.cos(a) * r, y, Math.sin(a) * r)
         const size = tier.size()
         s.setScalar(size)
@@ -155,9 +156,11 @@ export function belt(center: THREE.Vector3, inner: number, outer: number, count:
     })
   return {
     group,
-    update(dt: number) {
-      time.value += dt
-      group.rotation.y += dt * 0.0012
+    // `dtReal` turns the rocks (a tumble you can see); `t`: universe time, for the ring's orbit round Aurelia (Kepler:
+    // ~1.2e-3 rad/s at 1.4 thousand km).
+    update(dtReal: number, t: number) {
+      time.value = (time.value + dtReal) % 10000
+      group.rotation.y = (t * 0.0012) % (Math.PI * 2)
     },
   }
 }

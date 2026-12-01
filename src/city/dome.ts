@@ -147,6 +147,19 @@ export function buildDome(group: THREE.Group, hull: Builder, glow: Builder, boxe
           }
           if (el < dwn) col = mix(mix(vec3(0.16, 0.36, 0.2), vec3(0.34, 0.55, 0.26), sunSide * 0.7) * ${K.toFixed(4)} * 0.55, uHaze, 0.42);
           if (el < wod) col = mix(vec3(0.07, 0.22, 0.13) * ${K.toFixed(4)} * (0.75 + 0.5 * fine), uHaze, 0.3);
+          // seen from high up (flying, or at the top of a trampoline's throw), what's below the horizon is the land
+          // beyond the wall, looked down on: fields and woods painted on a plane at the town's level, fading into the
+          // haze of distance. (From the ground the eye's never above the wall's top, and none of this is drawn.)
+          float high = smoothstep(11.0, 26.0, uEye.y);
+          if (high > 0.0 && d.y < 0.0) {
+            float t = min(uEye.y / max(-d.y, 1e-4), 2e4);
+            vec2 P = uEye.xz + d.xz * t;
+            float f = fbm(P * 0.0035 + 3.0), g = n2(P * 0.03), wd = smoothstep(0.5, 0.58, fbm(P * 0.0055 + 11.0));
+            vec3 field = mix(vec3(0.24, 0.45, 0.2), vec3(0.5, 0.6, 0.28), smoothstep(0.35, 0.7, f)) * (0.88 + 0.24 * g);
+            vec3 land = mix(field, vec3(0.08, 0.24, 0.13), wd) * (0.75 + 0.35 * sunSide) * ${(K * 0.55).toFixed(4)};
+            land = mix(land, uHaze, 0.15 + 0.8 * (1.0 - exp(-t * 0.0011)));
+            col = mix(col, land, high * smoothstep(0.0, -0.004, el));
+          }
           // and woods just beyond the wall, painted on the glass's foot (in its own metres, so they stand on the wall
           // wherever you are): what the trees in front leave, they fill. Crowns along their top, darker low down.
           // (no crown is over 13.8 m)
@@ -160,7 +173,7 @@ export function buildDome(group: THREE.Group, hull: Builder, glow: Builder, boxe
             vec3 w = mix(vec3(0.05, 0.17, 0.11), vec3(0.17, 0.38, 0.17), lit * (0.4 + 0.6 * k) * (0.6 + 0.4 * sunSide)) * ${K.toFixed(4)};
             // (from close by it's a painting on glass, plainly: it's for the far side of the dome, so near the wall it
             // gives way to the sky, and the real trees and the wall itself are what's seen there)
-            col = mix(col, mix(w, uHaze, 0.3 - 0.12 * k), smoothstep(30.0, 80.0, length(vPos)));
+            col = mix(col, mix(w, uHaze, 0.3 - 0.12 * k), smoothstep(30.0, 80.0, length(vPos)) * (1.0 - high));
           }
           // and the struts the panels hang from, faint
           col = mix(col, uHorizon * 1.05, struts(vLocal.xz, 0.16) * 0.035);

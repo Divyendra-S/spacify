@@ -13,7 +13,9 @@ first jobs follow (a crash site, ice cores, a gate run, Vesk Station, the old to
 sphere in a gap in the Shoals that takes you to the Cinder system and its black hole, and back. The old town's middle is
 under a glass dome with air in it: a painted sky, haze, a meadow rolling up into wooded hills, a pond, trees and
 flowers (see "The dome"). Every house there can be gone into, and there are things to throw about, a football pitch,
-trampolines and fireworks (see "The houses").
+trampolines and fireworks (see "The houses"). On foot you're one of five figures (Tab: the astronaut, a wizard, a
+ninja, a knight, a cyborg) and you have magic: you fly, cast bolts, lift things from afar, blink, slam the ground and
+slow time (see "Powers").
 `npm run dev` serves it on http://localhost:5174 (`?town` starts on foot just inside the dome's west gate, as C on the
 title does); `npm run check` type-checks.
 
@@ -27,9 +29,10 @@ takes about 11 ms. That view is bound by its pixels, so it's the one to time aft
 lamps. On foot on Vesk in daylight the counts include the sun's shadow pass and the figure: on open ground 45–145
 draws and 3.4–4.7M triangles, up to 185 draws and 5.4M with the Cistern and the town in view, and no frame over 17 ms
 (the rocks are about 0.4M, nearly all of it collapsed to nothing in the vertex shader). The figure is one draw of 300k
-triangles, and one more in the shadow pass: 0.2–0.7 ms a frame. In a house's room at ratio 1.5: 100–135 draws, no
+triangles, and one more in the shadow pass: 0.2–0.7 ms a frame. Flying over the town at 25–45 m: 145–170 draws and
+2.7–2.9M triangles; casting adds about 0.3 ms of JavaScript a frame. In a house's room at ratio 1.5: 100–135 draws, no
 dropped frames, and uncapped 6–7 ms with its door shut, 12–15 ms with it open (the outside through the doorway). There
-are 63 shader programs, and none compile after load. Check new work against those numbers.
+are 65 shader programs, and none compile after load. Check new work against those numbers.
 
 ### Where things are
 
@@ -39,8 +42,10 @@ are 63 shader programs, and none compile after load. Check new work against thos
 - `src/space/`: the clock, bodies, orbits and gravity.
 - `src/terrain/`: the quadtree and the worker tiles; `scatter.ts`, the rocks on the ground; `boulders.ts`, the big ones.
 - `src/base/`: the Cistern, with its layout, meshes, colliders, doors and lift.
-- `src/people/`: the suit (`astronaut.glb`, the model; `suit.ts`: its shader, the gait and the retargeting) and
-  walking (`walker.ts`: moving, jumping, and the first- and third-person cameras).
+- `src/people/`: the figure (`cast.ts`: the five models and their magic's colours; `suit.ts`: its shader, the gait and
+  the retargeting) and walking (`walker.ts`: moving, jumping, flying, the first- and third-person cameras).
+- Your powers: `src/fx/magic.ts` (their light: sparks, bolts, the beam, the shockwave), the walker (flight, blink,
+  slam), `play.ts` (blasts, telekinesis) and the powers section of `game.ts` (keys, aiming, what a bolt hits).
 - `src/flight.ts`: the tour, the pilot (flight, hover, landing, autopilot, boost) and the camera director.
 - `src/input.ts`: keys by `e.code` and the mouse by pointer lock (raw movement), shared by every mode.
 - `src/story/props.ts` and the story section of `game.ts`: Act I's jobs, objectives and the visor marker.
@@ -205,6 +210,9 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   Its skyline (mountains, downs, woods: noise of the azimuth only) is baked at load into a 4096×1 strip (`bakeRidges()`),
   and clouds stop early where they'd be clear.
   Woods are painted along the glass's foot to fill the gaps between the real ones; they fade out within 80 m of the eye.
+  The sky is direction-only, so from above the wall's top (flying, a trampoline's throw) the eye looks down at the
+  glass's foot: from 11 m up, below the horizon blends to land painted on a plane at the town's level (fields and woods
+  in the haze of distance), and the woods on the glass's foot go. From the ground none of it is drawn.
   From inside (`terrain.enclosed`) the terrain draws outside tiles only where a gate's mouth could show them
   (`terrain.windows`), and the background is the haze's colour. A tile wholly inside the wall splits no further than
   level 11 (`terrain.flat`): the floor's level, and drawn by its shader.
@@ -235,7 +243,8 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   them. The pitch has goals that cheer and set off a salute; trampolines throw you up to about 18 m (hold Space), and
   past 6 m/s the figure flips.
 - Fireworks: every spark is a point in one draw whose path (drag and gravity, exact) is worked out in the vertex shader
-  from where, when and how fast it started; sparks are written to a ring buffer and only the written part is uploaded.
+  from where, when and how fast it started; sparks are written to a ring buffer and only the written part is uploaded
+  (`Sparks` in `fireworks.ts`; your magic has its own).
   A burst lights the town through one light decal. E at the cart in the square starts a show.
 
 ### The figure (`src/people/`)
@@ -260,6 +269,31 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 - Besides the ground and the Cistern's floors, the walker stands on `levels` (a room's floor, furniture, a trampoline:
   a rectangle or disc on the town's tilted plane; `bounce` throws you back up) and stops its head on `ceils`; the third
   person camera keeps 45 cm under a ceiling, clear of its beams.
+- There are five figures (`cast.ts`), all Grab3D's (CC0, AI-assisted; `LICENSES/astronaut-grab3d.txt`,
+  `LICENSES/characters-grab3d.txt`), all on the same 24-bone rig, so one gait drives any of them. Only the one you are
+  is loaded (whoever you were last: `localStorage` `ll-char`); Tab fetches the next and `dress()`es again (the last
+  one's mesh and maps are freed; its maps go to the GPU at once). Same material, same program: per figure only
+  uniforms change (`uVisor`, the astronaut's mirror visor; `uWhite`, what the raw sun is held to). The first frame of
+  a new figure costs about 45 ms (its geometry going up).
+
+### Powers (`src/fx/magic.ts`, `walker.ts`, `play.ts`, the powers section of `game.ts`)
+
+- F flies (not in the Cistern): where you look, Space up, C down (on the ground: land), ⇧ fast (30 m/s). The body tips
+  into its line as it speeds up (upright climbing, head first diving), banks into turns, and trails motes; the legs
+  trail and the arms take a flier's pose (`Drive.fly`). The camera's pivot is led by your speed while you fly, or its
+  spring would trail metres behind. Under the dome you're kept 2 m inside the glass (`keepToDome()`, the town's
+  frame; the wall below its top is the walker's ring, `ring.top`); from outside, 2 m off it. At most 600 m up.
+- A click (or R) is a bolt, unless you're holding something or there's a ball at your feet: an orb from your right
+  hand to what's under the middle of the view, trailing sparks, bursting on whatever it meets (`solidAt()`: the
+  ground, every collider, the glass, the loose things) and blasting them away. G lifts the loose thing you look at
+  (with nothing solid in between) by telekinesis: a damped spring holds it in the middle of the view, a beam of two
+  twisting strands to it from your hand; a click flings it. Q blinks up to 24 m along the view, short of anything
+  solid. X slams: from the air, a dive; on landing (or at once on the ground), a ring of light along the ground and a
+  blast. T slows the world (not you) to a fifth for 8 s: the finish pass drains and cools the colour (`uSlow`).
+- All of it is built at load and warmed in `main.ts`: the sparks (the fireworks' `Sparks`, a second instance), the
+  orbs (one instanced draw), the beam and the ring (a draw each, shown only when in use), and three light decals
+  (zone 1, so they count under the dome and out). Two programs more than without. The figure's edges glow in your
+  magic's colour (`uAura` in `suit.ts`) while you fly, cast or slow time.
 
 ### Per-frame code
 

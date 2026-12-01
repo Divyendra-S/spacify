@@ -47,10 +47,13 @@ export class Lamps {
   private byReach = (a: number, b: number) => this.d2[a] - this.d2[b]
 
   // `color` is linear RGB times intensity; `on` (0..1) lets a lamp blink or switch off; `zone` 1 is under the dome.
+  // Returns its colour (× intensity), to change later.
   add(parent: THREE.Object3D, local: THREE.Vector3, color: THREE.Color, intensity: number, reach: number, on: () => number = () => 1, zone = 0) {
-    this.all.push({ local: local.clone(), color: new THREE.Vector3(color.r, color.g, color.b).multiplyScalar(intensity), reach, parent, on, zone })
+    const l = { local: local.clone(), color: new THREE.Vector3(color.r, color.g, color.b).multiplyScalar(intensity), reach, parent, on, zone }
+    this.all.push(l)
     this.d2.push(0)
     this.order.push(this.order.length)
+    return l.color
   }
 
   // After matrices are updated (camera-relative, via the floating origin). `view`: the camera's frustum; `zone`: the

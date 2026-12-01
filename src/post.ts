@@ -24,6 +24,7 @@ export function finishPass(exposure: number) {
       uNearFar: { value: new THREE.Vector2(0.05, 1e10) }, // the camera's near and far planes
       uLook: { value: 0 }, // 0: the airless look (ACES); 1: under the dome, Small Magic's
       uIndoor: { value: 0 }, // 1 in a house's rooms (city/homes.ts): there the creases darken again
+      uSlow: { value: 0 }, // 0..1: time slowed by your magic (fx/magic.ts): the colour drains and cools, the edges close in
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -38,7 +39,7 @@ export function finishPass(exposure: number) {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tDiffuse, tDepth;
-      uniform float time, aspect, sunSeen, uLook, uIndoor;
+      uniform float time, aspect, sunSeen, uLook, uIndoor, uSlow;
       uniform vec2 sun, uProj, uTexel, uNearFar;
       in vec2 vUv;
       // the distance along the view of a depth (reversed: n f / (n + d (f - n)))
@@ -139,6 +140,12 @@ export function finishPass(exposure: number) {
           m = mix(m, m * m * (3.0 - 2.0 * m), 0.22);
           m *= 1.0 - 0.3 * pow(length(vUv - 0.5) * 1.25, 3.0);
           c = mix(c, m, uLook);
+        }
+        if (uSlow > 0.0) {
+          // time slowed: most of the colour gone, what's left cooled toward blue, the edges darkened
+          float sl = dot(c, vec3(0.2126, 0.7152, 0.0722));
+          c = mix(c, mix(vec3(sl), c, 0.3) * vec3(0.88, 1.0, 1.16), uSlow * 0.8);
+          c *= 1.0 - uSlow * 0.55 * smoothstep(0.06, 0.5, r2);
         }
         c += (rand(fract(vUv + time)) - 0.5) * 0.025; // grain
         fragColor = vec4(c, 1.0);

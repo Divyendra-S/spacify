@@ -14,6 +14,9 @@ import { S, type Homes, type Spawn } from './homes'
 // A small rigid-body sim of its own, in the town's frame: boxes (their eight corners against the ground, floors, the
 // town's walls and the trees) and spheres, impulses with friction, and sleep when they're still, so the hundred-odd
 // things lying about cost nothing. Each kind is one instanced draw.
+//
+// Your magic (fx/magic.ts) works on them too: a blast throws everything near it away, and telekinesis lifts one thing
+// from afar and holds it on a spring where you point, to fling.
 
 const G = VESK.gravity
 type Kind = { name: string; h: [number, number, number]; ball?: number; mass: number; e: number; mu: number; cap: number; build: (b: Builder) => void }
@@ -128,6 +131,9 @@ export class Play {
   private football: Body | null = null
   private goalWait = 0
   held: Body | null = null
+  /** what you hold by telekinesis, and where it's pulled to (town frame) */
+  lifted: Body | null = null
+  readonly liftAt = new THREE.Vector3()
   onHit: (speed: number) => void = () => {}
   onGoal: (x: number, z: number) => void = () => {}
   private readonly target: Target = { label: '', body: -1, d: 0 }
@@ -321,6 +327,7 @@ export class Play {
     if (last !== b) this.write(last)
     this.all.splice(this.all.indexOf(b), 1)
     if (this.held === b) this.held = null
+    if (this.lifted === b) this.lifted = null
   }
   /** A house's room is put away: its things still in it go with it; the ones you've taken out stay. */
   clearHouse(house: number) {
@@ -376,6 +383,11 @@ export class Play {
     this.held.awake = true
     this.held = null
   }
+  /** Is there a ball at your feet (town frame) to kick? */
+  kickable(feet: THREE.Vector3) {
+    for (const c of this.all) if (KINDS[c.kind].ball && Math.hypot(c.p.x - feet.x, c.p.z - feet.z) < 1.6 && Math.abs(c.p.y - feet.y - 0.3) < 0.8) return true
+    return false
+  }
   /** Throw what you hold (or kick the ball at your feet): along `dir` (town frame), from a body moving at `carry`. */
   throw(dir: THREE.Vector3, carry: THREE.Vector3, feet: THREE.Vector3) {
     let b = this.held
@@ -394,6 +406,76 @@ export class Play {
     b.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(KINDS[b.kind].ball ? 8 : 5)
     this.held = null
     return true
+  }
+
+  // ---- magic (fx/magic.ts)
+
+  /** The thing nearest the line from `eye` along `dir` (town frame, unit), out to `max` m, or null. */
+  pick(eye: THREE.Vector3, dir: THREE.Vector3, max: number) {
+    let best: Body | null = null, bs = Infinity
+    for (const b of this.all) {
+      if (b.held) continue
+      _a.copy(b.p).sub(eye)
+      const along = _a.dot(dir)
+      if (along < 1 || along > max) continue
+      const off = Math.sqrt(Math.max(0, _a.lengthSq() - along * along))
+      if (off > 1.0 + along * 0.06) continue
+      const sc = off / (1.0 + along * 0.06) + along * 0.01
+      if (sc < bs) (bs = sc), (best = b)
+    }
+    return best
+  }
+  /** Lift it (telekinesis): from now it's pulled to `liftAt` each step. */
+  lift(b: Body) {
+    if (this.held === b) this.drop()
+    this.lifted = b
+    b.awake = true
+    b.still = 0
+    b.house = -1
+    b.v.y += 3
+  }
+  /** Let it go: thrown along `dir` at `speed` (0: it just falls). */
+  release(dir?: THREE.Vector3, speed = 0) {
+    const b = this.lifted
+    if (!b) return
+    this.lifted = null
+    b.awake = true
+    b.still = 0
+    if (dir && speed > 0) {
+      b.v.copy(dir).multiplyScalar(speed)
+      b.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(9)
+    }
+  }
+  /** Is anything within `r` of `p` (town frame)? (a bolt's hit) */
+  hitAt(p: THREE.Vector3, r: number) {
+    for (const b of this.all) {
+      if (b.held) continue
+      const k = KINDS[b.kind], R = (k.ball ?? Math.max(k.h[0], k.h[1], k.h[2])) + r
+      if (b.p.distanceToSquared(p) < R * R) return true
+    }
+    return false
+  }
+  /** A blast at `c` (town frame): everything within `r` is thrown away from it, harder the nearer (`power`: m/s at the
+   * middle). Returns how many. */
+  blast(c: THREE.Vector3, r: number, power: number) {
+    let n = 0
+    for (const b of this.all) {
+      if (b.held) continue
+      _a.copy(b.p).sub(c)
+      const d = _a.length()
+      if (d > r) continue
+      const f = power * (1 - d / r) ** 0.7 * (b === this.lifted ? 0.3 : 1)
+      if (d > 1e-3) _a.divideScalar(d)
+      else _a.set(0, 1, 0)
+      _a.y = Math.max(_a.y, 0) + 0.55
+      b.v.addScaledVector(_a.normalize(), f / Math.sqrt(Math.max(KINDS[b.kind].mass, 0.4) / 2))
+      b.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize().multiplyScalar(4 + f * 0.6)
+      b.awake = true
+      b.still = 0
+      b.house = -1
+      n++
+    }
+    return n
   }
 
   // ---- the sim
@@ -416,6 +498,18 @@ export class Play {
           this.collide(b, h)
           continue
         }
+        if (b === this.lifted) {
+          // held by telekinesis: a damped spring to where you point, turning over slowly
+          _a.copy(this.liftAt).sub(b.p).multiplyScalar(45).addScaledVector(b.v, -11)
+          b.v.addScaledVector(_a, h)
+          if (b.v.length() > 45) b.v.setLength(45)
+          b.w.lerp(_t3.set(0.7, 1.2, 0.4), 1 - Math.exp(-h * 2))
+          b.p.addScaledVector(b.v, h)
+          const wl = b.w.length()
+          if (wl > 1e-6) b.q.premultiply(_dq.setFromAxisAngle(_t1.copy(b.w).divideScalar(wl), wl * h)).normalize()
+          this.collide(b, h)
+          continue
+        }
         if (!b.awake) continue
         b.v.y -= G * h
         b.v.multiplyScalar(1 - 0.03 * h)
@@ -433,7 +527,7 @@ export class Play {
     }
     // you shove what you walk into; a ball you run at is kicked
     for (const b of this.all) {
-      if (b.held) continue
+      if (b.held || b === this.lifted) continue
       const k = KINDS[b.kind], rr = 0.36 + Math.max(k.h[0], k.h[2]) * 0.85
       const dx = b.p.x - feet.x, dz = b.p.z - feet.z
       if (Math.abs(dx) > rr || Math.abs(dz) > rr || b.p.y + k.h[1] < feet.y + 0.05 || b.p.y - k.h[1] > feet.y + 1.8) continue
@@ -457,7 +551,7 @@ export class Play {
     // sleep when still; write the moved ones
     for (const b of this.all) {
       if (!b.awake && !b.held) continue
-      if (!b.held && b.v.lengthSq() < 0.012 && b.w.lengthSq() < 0.05) {
+      if (!b.held && b !== this.lifted && b.v.lengthSq() < 0.012 && b.w.lengthSq() < 0.05) {
         b.still += dt
         if (b.still > 0.6) (b.awake = false), b.v.set(0, 0, 0), b.w.set(0, 0, 0)
       } else b.still = 0

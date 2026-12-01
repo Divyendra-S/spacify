@@ -17,7 +17,7 @@ const G = VESK.gravity
 
 const VERT = /* glsl */ `
   attribute vec3 aV;
-  attribute vec4 aT; // birth (s), life (s), size (m), kind (0 star, 1 trail, 2 glitter, 3 willow)
+  attribute vec4 aT; // birth (s), life (s), size (m), kind (0 star, 1 trail, 2 glitter, 3 willow, 4 magic)
   attribute vec3 aC;
   uniform float uTime, uViewH, uG;
   varying vec3 vC;
@@ -26,9 +26,10 @@ const VERT = /* glsl */ `
   void main() {
     float t = uTime - aT.x, life = aT.y, kind = aT.w;
     if (t < 0.0 || t > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; return; }
-    // linear drag k: v(t) = g/k + (v0 - g/k) e^-kt
-    float k = kind > 2.5 ? 1.6 : kind > 1.5 ? 1.1 : kind > 0.5 ? 2.5 : 0.9;
-    vec3 g = vec3(0.0, -uG, 0.0) * (kind > 2.5 ? 1.6 : 1.0);
+    // linear drag k: v(t) = g/k + (v0 - g/k) e^-kt (magic's motes slow fast and drift a little up)
+    bool magic = kind > 3.5;
+    float k = magic ? 2.6 : kind > 2.5 ? 1.6 : kind > 1.5 ? 1.1 : kind > 0.5 ? 2.5 : 0.9;
+    vec3 g = vec3(0.0, -uG, 0.0) * (magic ? -0.2 : kind > 2.5 ? 1.6 : 1.0);
     float e = exp(-k * t);
     vec3 p = position + g * t / k + (aV - g / k) * (1.0 - e) / k;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
@@ -37,11 +38,13 @@ const VERT = /* glsl */ `
     // bright as it's thrown, cooling toward orange as it goes; glitter flickers at the end of its life
     float a = (1.0 - smoothstep(0.55, 1.0, f)) * (kind > 0.5 && kind < 1.5 ? 1.0 - f : 1.0);
     if (kind > 1.5 && kind < 2.5) a *= step(0.45, fract(sin(float(gl_VertexID) * 12.9898 + floor(uTime * 24.0) * 4.1) * 43758.5)) * 1.8;
-    vec3 c = mix(aC, aC.r * vec3(1.0, 0.45, 0.12) + vec3(0.0), smoothstep(0.3, 1.0, f) * (kind > 2.5 ? 0.9 : 0.4));
+    // (magic twinkles, and keeps its colour)
+    if (magic) a *= 0.55 + 0.9 * fract(sin(float(gl_VertexID) * 7.13 + floor(uTime * 18.0) * 3.7) * 43758.5);
+    vec3 c = magic ? aC : mix(aC, aC.r * vec3(1.0, 0.45, 0.12) + vec3(0.0), smoothstep(0.3, 1.0, f) * (kind > 2.5 ? 0.9 : 0.4));
     c *= 1.0 + 2.5 * (1.0 - smoothstep(0.0, 0.08, t)) * step(kind, 0.5);
     vC = c;
     vA = a;
-    float size = aT.z * (kind > 2.5 ? 1.0 - 0.5 * f : 1.0);
+    float size = aT.z * (magic ? 1.0 - 0.75 * f : kind > 2.5 ? 1.0 - 0.5 * f : 1.0);
     // (no smaller than a pixel and a half: then dimmer, so a far one doesn't flicker as it shrinks)
     float px = size * projectionMatrix[1][1] * uViewH * 0.5 / max(-mv.z, 0.05);
     vA *= clamp(px / 1.5, 0.0, 1.0);
@@ -68,7 +71,9 @@ type Shell = { p: THREE.Vector3; v: THREE.Vector3; t: number; fuse: number; type
 const _a = new THREE.Vector3()
 const _c = new THREE.Color()
 
-export class Fireworks {
+/** Sparks: one draw of points, each worked out in the vertex shader from where, when and how fast it started (the
+ * fireworks' and magic's, fx/magic.ts). Positions are in the parent's frame, which must be upright (gravity is its -y). */
+export class Sparks {
   readonly points: THREE.Points
   private readonly pos: THREE.BufferAttribute
   private readonly vel: THREE.BufferAttribute
@@ -78,23 +83,15 @@ export class Fireworks {
   private head = 0
   private lo = MAX // the part of the buffer written this frame
   private hi = -1
-  private time = 0
+  time = 0
   private lastEnd = -1 // when the last spark dies
-  private readonly shells: Shell[] = []
-  private queue: { at: number; x: number; y: number; z: number; dir: THREE.Vector3; type: number }[] = []
-  private readonly flashAt = new THREE.Object3D()
-  private flash = 0
-  showing = 0 // s left of the show
-  /** sound hooks: launch(x, y, z), burst(x, y, z, size) (town frame) */
-  onLaunch: (p: THREE.Vector3) => void = () => {}
-  onBurst: (p: THREE.Vector3, size: number, crackle: boolean) => void = () => {}
 
-  constructor(parent: THREE.Object3D, lamps: Lamps) {
+  constructor(parent: THREE.Object3D, private readonly max = MAX) {
     const g = new THREE.BufferGeometry()
-    this.pos = new THREE.BufferAttribute(new Float32Array(MAX * 3), 3)
-    this.vel = new THREE.BufferAttribute(new Float32Array(MAX * 3), 3)
-    this.tim = new THREE.BufferAttribute(new Float32Array(MAX * 4).fill(-1e6), 4)
-    this.col = new THREE.BufferAttribute(new Float32Array(MAX * 3), 3)
+    this.pos = new THREE.BufferAttribute(new Float32Array(max * 3), 3)
+    this.vel = new THREE.BufferAttribute(new Float32Array(max * 3), 3)
+    this.tim = new THREE.BufferAttribute(new Float32Array(max * 4).fill(-1e6), 4)
+    this.col = new THREE.BufferAttribute(new Float32Array(max * 3), 3)
     for (const a of [this.pos, this.vel, this.tim, this.col]) a.setUsage(THREE.DynamicDrawUsage)
     g.setAttribute('position', this.pos)
     g.setAttribute('aV', this.vel)
@@ -113,13 +110,13 @@ export class Fireworks {
     this.points.frustumCulled = false
     this.points.renderOrder = 4 // (after the solid scene and the water, before the glass)
     this.points.userData.noShadow = true
-    parent.add(this.points, this.flashAt)
-    lamps.add(this.flashAt, new THREE.Vector3(), new THREE.Color(1, 0.82, 0.62), 320, 130, () => this.flash, 1)
+    parent.add(this.points)
   }
 
-  private spark(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, kind: number, c: THREE.Color, k = 1) {
+  /** One spark from (x, y, z) at (vx, vy, vz), living `life` s, `size` m across; colour `c` times `k` (well over 1 glows). */
+  spark(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, kind: number, c: THREE.Color, k = 1) {
     const i = this.head
-    this.head = (this.head + 1) % MAX
+    this.head = (this.head + 1) % this.max
     this.pos.setXYZ(i, x, y, z)
     this.vel.setXYZ(i, vx, vy, vz)
     this.tim.setXYZW(i, this.time, life, size, kind)
@@ -127,6 +124,46 @@ export class Fireworks {
     if (i < this.lo) this.lo = i
     if (i > this.hi) this.hi = i
     this.lastEnd = Math.max(this.lastEnd, this.time + life)
+  }
+
+  /** Each frame; `busy`: keep drawing even with no spark alive. */
+  update(dt: number, busy = false) {
+    this.time += dt
+    // only what was written goes up to the GPU
+    if (this.hi >= this.lo) {
+      for (const a of [this.pos, this.vel, this.tim, this.col]) {
+        a.clearUpdateRanges()
+        a.addUpdateRange(this.lo * a.itemSize, (this.hi - this.lo + 1) * a.itemSize)
+        a.needsUpdate = true
+      }
+      this.lo = this.max
+      this.hi = -1
+    }
+    this.mat.uniforms.uTime.value = this.time
+    this.mat.uniforms.uViewH.value = renderer.domElement.height
+    this.points.visible = this.time < this.lastEnd || busy
+  }
+}
+
+export class Fireworks {
+  readonly sparks: Sparks
+  private time = 0
+  private readonly shells: Shell[] = []
+  private queue: { at: number; x: number; y: number; z: number; dir: THREE.Vector3; type: number }[] = []
+  private readonly flashAt = new THREE.Object3D()
+  private flash = 0
+  showing = 0 // s left of the show
+  /** sound hooks: launch(x, y, z), burst(x, y, z, size) (town frame) */
+  onLaunch: (p: THREE.Vector3) => void = () => {}
+  onBurst: (p: THREE.Vector3, size: number, crackle: boolean) => void = () => {}
+
+  constructor(parent: THREE.Object3D, lamps: Lamps) {
+    this.sparks = new Sparks(parent)
+    parent.add(this.flashAt)
+    lamps.add(this.flashAt, new THREE.Vector3(), new THREE.Color(1, 0.82, 0.62), 320, 130, () => this.flash, 1)
+  }
+  private spark(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, kind: number, c: THREE.Color, k = 1) {
+    this.sparks.spark(x, y, z, vx, vy, vz, life, size, kind, c, k)
   }
 
   /** Send a shell up from (x, y, z) (town frame), leaning along `dir`; it bursts after its fuse. */
@@ -214,6 +251,7 @@ export class Fireworks {
 
   update(dt: number) {
     this.time += dt
+    this.sparks.time = this.time // (sparks are born at this frame's time; see the end)
     if (this.showing > 0) this.showing -= dt
     // shells queued for later go up when it's time
     for (let i = this.queue.length - 1; i >= 0; i--) {
@@ -243,23 +281,11 @@ export class Fireworks {
     }
     this.flash *= Math.exp(-dt * 5)
     if (this.flash < 0.01) this.flash = 0
-    // only what was written goes up to the GPU
-    if (this.hi >= this.lo) {
-      for (const a of [this.pos, this.vel, this.tim, this.col]) {
-        a.clearUpdateRanges()
-        a.addUpdateRange(this.lo * a.itemSize, (this.hi - this.lo + 1) * a.itemSize)
-        a.needsUpdate = true
-      }
-      this.lo = MAX
-      this.hi = -1
-    }
-    this.mat.uniforms.uTime.value = this.time
-    this.mat.uniforms.uViewH.value = renderer.domElement.height
-    this.points.visible = this.time < this.lastEnd || this.shells.length > 0
+    this.sparks.update(0, this.shells.length > 0)
   }
 
   /** At load, to compile its program: shown. */
   warm(on: boolean) {
-    this.points.visible = on
+    this.sparks.points.visible = on
   }
 }

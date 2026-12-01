@@ -1,0 +1,32 @@
+src/people/wizard.glb: "Wizard" (rigged), from Grab3D
+https://grab3d.com/models/characters/wizard/
+Downloaded 2026-12-01 (wizard-rigged.glb, 13,947,284 bytes).
+
+src/people/ninja.glb: "Ninja" (rigged), from Grab3D
+https://grab3d.com/models/characters/ninja/
+Downloaded 2026-12-01 (ninja-rigged.glb, 14,039,864 bytes).
+
+src/people/knight.glb: "Armored Knight" (rigged), from Grab3D
+https://grab3d.com/models/characters/armored-knight/
+Downloaded 2026-12-01 (armored-knight-rigged.glb, 14,617,576 bytes).
+
+src/people/cyborg.glb: "Cyborg" (rigged), from Grab3D
+https://grab3d.com/models/characters/cyborg/
+Downloaded 2026-12-01 (cyborg-rigged.glb, 14,361,172 bytes).
+
+Each came with the same licence file, which follows, unchanged.
+
+CC0 1.0 Universal (CC0 1.0) Public Domain Dedication
+
+To the extent possible under law, Grab3D has waived all copyright and related or neighboring rights to the
+3D models, textures and images in this package. This work is published from: Germany.
+
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Origin / AI disclosure
+----------------------
+Method: AI-assisted (contains AI-generated content)
+Base mesh and textures generated with an AI image-to-3D tool (Meshy), then cleaned up, scaled, textured and
+checked in Blender.
+If your platform requires disclosure of AI-generated content (for example Steam), this asset counts as
+AI-assisted.

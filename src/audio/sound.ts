@@ -350,6 +350,111 @@ class Sound {
       }
   }
 
+  // ---- Magic (fx/magic.ts): bright, glassy and a little unearthly, so it never passes for machinery
+
+  /** A bolt leaves your hand: a rising whistle over a crackle. */
+  zap(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.35, 'sine', 420, 1900, 0.09, 0.005)
+    this.tone(t, 0.3, 'triangle', 840, 2600, 0.025, 0.005)
+    this.burst(t, 0.3, 'bandpass', 2400, 5200, 2, 0.35, 0.004)
+    this.burst(t, 0.12, 'lowpass', 800, 200, 0.7, 0.5, 0.002)
+  }
+
+  /** A bolt bursts (`gain`: 0..1 with distance): a thump, a ring and a shower of sparkle. */
+  pop(gain: number): void {
+    if (!this.ctx || this.muted || gain < 0.01) return
+    const t = this.ctx.currentTime, g = clamp01(gain)
+    this.burst(t, 0.7, 'lowpass', 2200, 80, 0.7, 2.2 * g, 0.003)
+    this.tone(t, 0.5, 'sine', 140, 45, 0.35 * g, 0.003)
+    for (let i = 0; i < 3; i++) this.tone(t + 0.02 * i, 0.9, 'sine', 1046.5 * CHIME[i], 1046.5 * CHIME[i] * 0.97, 0.03 * g, 0.004)
+    for (let i = 0; i < 10; i++) this.burst(t + 0.08 + Math.random() * 0.5, 0.04, 'bandpass', 4000 + Math.random() * 3000, 3000, 3, 0.25 * g, 0.001)
+  }
+
+  /** A blink: drawn in, then out the other side. */
+  blink(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.22, 'bandpass', 300, 3500, 2, 0.5, 0.15)
+    this.tone(t, 0.22, 'sine', 300, 1400, 0.07, 0.15)
+    this.tone(t + 0.2, 0.6, 'sine', 1760, 1700, 0.05, 0.004)
+    this.tone(t + 0.2, 0.6, 'sine', 2217, 2150, 0.03, 0.004)
+    this.burst(t + 0.2, 0.4, 'highpass', 5000, 3000, 1, 0.25, 0.003)
+  }
+
+  /** A slam into the ground: a deep blow and its rumble. `speed`: how hard (m/s). */
+  slam(speed: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, g = clamp01(0.5 + speed / 40)
+    this.burst(t, 1.2, 'lowpass', 900, 40, 0.8, 3.0 * g, 0.002)
+    this.tone(t, 0.9, 'sine', 90, 28, 0.6 * g, 0.002)
+    this.tone(t, 0.5, 'triangle', 180, 50, 0.12 * g, 0.002, 600)
+    this.burst(t + 0.05, 1.8, 'lowpass', 260, 50, 0.5, 0.9 * g, 0.2) // the rumble
+    for (let i = 0; i < 3; i++) this.tone(t + 0.04 * i, 1.4, 'sine', 523.25 * CHIME[i], 523.25 * CHIME[i], 0.025 * g, 0.01)
+  }
+
+  /** Telekinesis takes hold: a chord swelling up. */
+  lift(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    for (let i = 0; i < 3; i++) this.tone(t, 0.8, 'sine', 220 * CHIME[i], 330 * CHIME[i], 0.05, 0.25)
+    this.burst(t, 0.6, 'bandpass', 600, 2400, 4, 0.2, 0.3)
+  }
+
+  /** And lets go, hard. */
+  fling(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.5, 'bandpass', 500, 3500, 1.5, 0.7, 0.01)
+    this.tone(t, 0.3, 'sine', 660, 1320, 0.05, 0.005)
+  }
+
+  /** Time slows (`on`) or comes back: a long fall in pitch, or a rise. */
+  slowmo(on: boolean): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    if (on) {
+      this.tone(t, 1.4, 'sawtooth', 520, 60, 0.05, 0.01, 900)
+      this.tone(t, 1.6, 'sine', 160, 40, 0.3, 0.01)
+      this.burst(t, 1.2, 'lowpass', 3000, 120, 0.7, 0.8, 0.01)
+    } else {
+      this.tone(t, 0.7, 'sawtooth', 60, 520, 0.04, 0.2, 900)
+      this.burst(t, 0.6, 'bandpass', 300, 3000, 1, 0.4, 0.3)
+    }
+  }
+
+  /** A new figure takes shape: a run of bells, up. */
+  summon(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    const run = [0, 4, 7, 12, 16, 19, 24]
+    run.forEach((n, i) => {
+      const f = 523.25 * Math.pow(2, n / 12)
+      this.tone(t + i * 0.06, 0.9, 'sine', f, f, 0.045, 0.004)
+      this.tone(t + i * 0.06, 0.4, 'triangle', 2 * f, 2 * f, 0.01, 0.004)
+    })
+    this.burst(t, 1.0, 'highpass', 6000, 4000, 1, 0.2, 0.3)
+  }
+
+  // the wind as you fly (under the dome: outside there's no air to hear). `level` 0..1; call each frame.
+  private windG: Knob | null = null
+  private windF: Knob | null = null
+  soar(level: number): void {
+    if (!this.ctx) return
+    if (!this.windG) {
+      const ctx = this.ctx, src = new AudioBufferSourceNode(ctx, { buffer: this.noise, loop: true })
+      const f = new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 400, Q: 0.8 }), g = new GainNode(ctx, { gain: 0 })
+      src.connect(f).connect(g).connect(this.master)
+      src.start(0, 0.7)
+      this.windG = new Knob(ctx, g.gain)
+      this.windF = new Knob(ctx, f.frequency)
+    }
+    const l = clamp01(level)
+    this.windG.set(0.5 * l * l, 0.15)
+    this.windF!.set(300 + 1500 * l, 0.15)
+  }
+
   // The radio: a little band (a bass, a chord on the off-beat, a tune on top) made up as it plays, heard through the
   // set's small speaker. `level`: 0 off, else how loud it reaches you (by distance, through walls). Call each frame.
   private radioOut: GainNode | null = null

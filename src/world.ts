@@ -11,6 +11,8 @@ import { detailTexture } from './render/detail'
 import { Cistern } from './base/cistern'
 import { Walker } from './people/walker'
 import { loadSuitModel } from './people/suit'
+import { CAST, castIndex } from './people/cast'
+import { Magic } from './fx/magic'
 import { Plume } from './fx/plume'
 import { buildProps } from './story/props'
 import { buildTown } from './city/town'
@@ -33,8 +35,9 @@ import { Shadows, castAsOne, castShadows } from './render/shadows'
 // screen goes; things that show up later are here already, hidden).
 
 export async function buildWorld(say: (s: string) => Promise<void>) {
-  // (the suit's model is the one file loaded: start it now, while the rest is built)
-  const suitModel = loadSuitModel().catch(e => (console.error('the suit model failed to load:', e), null))
+  // (your figure's model is the one file loaded: start it now, while the rest is built; whoever you were last)
+  const who = castIndex()
+  const suitModel = loadSuitModel(CAST[who].url).catch(e => (console.error('the figure model failed to load:', e), null))
   updateSystem(clock.t)
   const S = SUN_DIR
 
@@ -134,6 +137,9 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   const homes = new Homes(town.garden.houses.map(h => h.info), town.group, town.litWin, toBase, townUp, (s, i) => play.spawn(s, i), i => play.clearHouse(i), town.boxes)
   play = new Play(town.group, homes.material, town.ground, town.boxes, town.discs, homes, toBase, townUp, town.garden, { x0: pitch[0], z0: pitch[1], x1: pitch[2], z1: pitch[3] })
   const fireworks = new Fireworks(town.group, cistern.lamps)
+  // your magic's light (fx/magic.ts), in the base's frame like you
+  const magic = new Magic(baseGroup, cistern.lamps)
+  magic.colours(CAST[who].aura, CAST[who].aura2)
   // its walls for walking, in the Cistern's frame (the 1° tilt is too small to matter to a box)
   const c = new THREE.Vector3()
   const townBoxes: Box[] = town.boxes.map(b => {
@@ -153,7 +159,7 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   baseGroup.add(boulders.group)
   const walker = new Walker()
   const model = await suitModel
-  if (model) walker.suit.dress(model)
+  if (model) walker.suit.dress(model, CAST[who])
   baseGroup.add(walker.suit.group)
   walker.suit.group.visible = false
 
@@ -190,7 +196,7 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   for (const sh of ships) castAsOne(sh.group)
   shadows.warm(renderer)
 
-  return { shadows, scatter, boulders, glint, cinder, farSky, homeSky: sky.texture, planet, terrain, rocks, sky: { group: skyGroup, stars, sun }, lights: { sunLight, shine, fill, ambient }, veskGroup, baseGroup, site, cistern, props, town, townBoxes, townDiscs, townPads, townPos, townQuat, townUp, homes, play, fireworks, meadow, walker, ships, plume, motes, detail }
+  return { shadows, scatter, boulders, glint, cinder, farSky, homeSky: sky.texture, planet, terrain, rocks, sky: { group: skyGroup, stars, sun }, lights: { sunLight, shine, fill, ambient }, veskGroup, baseGroup, site, cistern, props, town, townBoxes, townDiscs, townPads, townPos, townQuat, townUp, homes, play, fireworks, magic, who, meadow, walker, ships, plume, motes, detail }
 }
 
 export type World = Awaited<ReturnType<typeof buildWorld>>

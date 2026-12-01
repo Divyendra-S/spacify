@@ -9,8 +9,11 @@ import { CRUISE, DV_FULL, Director, Pilot, SHOW_SPEED, TOUR_WARP, avoid, integra
 import { GEAR_H, HATCH } from './ship'
 import { HAB, PAD } from './base/layout'
 import { baseLight } from './render/lit'
-import type { Disc } from './base/cistern'
-import type { Level, WalkInput, WalkWorld } from './people/walker'
+import type { Box, Disc } from './base/cistern'
+import { levelAt, type Level, type WalkInput, type WalkWorld } from './people/walker'
+import { CAST, remember } from './people/cast'
+import { loadSuitModel } from './people/suit'
+import type { MagicFrame } from './fx/magic'
 import type { HomeAction } from './city/homes'
 import type { Target } from './city/play'
 import { Hud, duration, km, mps } from './ui/hud'
@@ -19,7 +22,7 @@ import { SAVE_VERSION, load, save, type SaveData } from './save/save'
 import { Controls } from './input'
 import { MapView, type MapData } from './ui/map'
 import { GRID } from './city/town'
-import { DOME, GATE, GATES, K, airUniforms, updateAir } from './city/air'
+import { DOME, DOME_R, GATE, GATES, K, airUniforms, updateAir } from './city/air'
 import { updateMeadow } from './city/grass'
 import { CINDER, CLOCK_RATE, GAP_R, GLINT_R, HOLE, glintAt, glintVel } from './space/glint'
 import { sound } from './audio/sound'
@@ -85,10 +88,10 @@ export function startGame(w: World) {
     return _g.sub(baseOrigin).dot(siteUp)
   }
   const shipDiscs: Disc[] = [0, 1, 2].map(() => ({ x: 0, z: 0, r: 1.25, y0: 0, y1: 0 }))
-  const walkWorld: WalkWorld = { g: VESK.gravity, groundY, cistern, extra: [], boxes: w.townBoxes, more: w.townDiscs, rocks: w.boulders, pressurised: false, ring: { x: w.townPos.x, z: w.townPos.z, r: DOME.r, w: 0.75, gaps: GATES.map(g => g.a), gap: GATE.half - 0.35 } }
+  const walkWorld: WalkWorld = { g: VESK.gravity, groundY, cistern, extra: [], boxes: w.townBoxes, more: w.townDiscs, rocks: w.boulders, pressurised: false, ring: { x: w.townPos.x, z: w.townPos.z, r: DOME.r, w: 0.75, gaps: GATES.map(g => g.a), gap: GATE.half - 0.35, top: w.townPos.y + DOME.wall + 4 } }
   // the old town's houses, the things in it to throw about, its fireworks (city/homes.ts, city/play.ts, fx/fireworks.ts):
   // they work in the town's frame
-  const { homes, play, fireworks } = w
+  const { homes, play, fireworks, magic } = w
   // everything drawn that's outside a house's rooms (for the culling at the end of the frame): all but the room, the
   // doors, the loose things and you
   const outside: THREE.Object3D[] = [], hidden: THREE.Object3D[] = [], doorway = new THREE.Frustum()
@@ -579,6 +582,18 @@ export function startGame(w: World) {
     if (e.code === 'Comma') warpWant = Math.max(0, warpWant - 1)
     if (e.code === 'Period') warpWant = Math.min(WARPS.length - 1, warpWant + 1)
     if (where === 'foot' && e.code === 'Space') walkInput.jump = true
+    if (where === 'foot' && sleepT < 0) {
+      if (e.code === 'KeyF') {
+        if (loc !== 'outside') hud.say('', 'No room to fly in here.', 2)
+        else walker.toggleFly() ? sound.lift() : sound.fling()
+      }
+      if (e.code === 'KeyR') castNow = true
+      if (e.code === 'KeyG') telekinesis()
+      if (e.code === 'KeyQ') blink()
+      if (e.code === 'KeyX' && !walker.slam()) doSlam(0.5)
+      if (e.code === 'KeyT') slowTime()
+    }
+    if (e.code === 'Tab' && where !== 'tour') summon()
     if (where === 'ship') {
       if (e.code === 'KeyX' && pilot.mode === 'flight') pilot.setSpeed = 0
       if (e.code === 'KeyT') {
@@ -603,7 +618,7 @@ export function startGame(w: World) {
   })
   renderer.domElement.addEventListener('click', () => {
     if (where === 'tour') return
-    if (where === 'foot' && controls.locked) throwNow = true // (throw what you carry, or kick a ball at your feet)
+    if (where === 'foot' && controls.locked) clickNow = true // (fling, throw, kick, or a bolt: see powers())
     controls.lock()
   })
 
@@ -681,6 +696,195 @@ export function startGame(w: World) {
     sound.radio(rp ? domeIn * (homes.inside ? 1 : 0.2 + 0.4 * homes.doorOpen(homes.active)) * 3 / (3 + rp.distanceTo(_te)) : 0)
   }
 
+  // ---- your powers (fx/magic.ts; people/walker.ts flies, blinks and slams): F fly, click or R a bolt, G telekinesis,
+  // Q blink, X slam, T slow time; and Tab is someone else (people/cast.ts)
+  let clickNow = false
+  let castNow = false
+  let castWait = 0 // s till the next bolt
+  let blinkWait = 0
+  let armT = 0 // s the arm stays out after a cast or a fling
+  let who = w.who
+  let summoning = false
+  let wasSlow = false
+  let domeWasIn = false // were you inside the dome's glass last frame?
+  const _pb = new THREE.Vector3(), _pd = new THREE.Vector3(), _pe = new THREE.Vector3(), _pt = new THREE.Vector3(), _pl = new THREE.Vector3()
+  const camB = new THREE.Vector3() // the camera (base frame), before any shake
+  const lookB = new THREE.Vector3(0, 0, -1) // where it looks
+  const handB = new THREE.Vector3()
+  const heldB = new THREE.Vector3()
+  const DOME_Y = DOME.wall + DOME.h - DOME_R // the centre of the sphere the dome's glass is cut from (town frame)
+  const fromTown = (p: THREE.Vector3, out: THREE.Vector3) => out.copy(p).applyQuaternion(w.townQuat).add(w.townPos)
+  const byTown = (p: THREE.Vector3, r: number) => (p.x - w.townPos.x) ** 2 + (p.z - w.townPos.z) ** 2 < r * r
+  const underGlass = (t: THREE.Vector3) => Math.hypot(t.x, t.z) < DOME.r && Math.hypot(t.x, t.y - DOME_Y, t.z) < DOME_R
+  const inBox = (b: Box, p: THREE.Vector3) => !(b.on && !b.on()) && p.y > b.y0 && p.y < b.y1 && p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1
+  const inDisc = (c: Disc, p: THREE.Vector3) => p.y > c.y0 && p.y < c.y1 && (p.x - c.x) ** 2 + (p.z - c.z) ** 2 < c.r * c.r
+  // is a point (base frame) in something solid? (where a bolt stops; and where you're aiming)
+  const solidAt = (p: THREE.Vector3) => {
+    if (p.y < groundY(p.x, p.y, p.z)) return true
+    for (const b of cistern.walls) if (inBox(b, p)) return true
+    for (const b of w.townBoxes) if (inBox(b, p)) return true
+    for (const b of homes.boxes) if (inBox(b, p)) return true
+    for (const c of w.townDiscs) if (inDisc(c, p)) return true
+    for (const c of cistern.discs) if (inDisc(c, p)) return true
+    for (const c of walkWorld.extra) if (inDisc(c, p)) return true
+    for (let i = 0; i < w.boulders.count; i++) if (inDisc(w.boulders.discs[i], p)) return true
+    for (const c of homes.ceils) {
+      const cy = levelAt(c, p.x, p.z)
+      if (p.y > cy && p.y < cy + 0.5) return true
+    }
+    if (byTown(p, 330)) {
+      toTown(p, _pl)
+      if (underGlass(_pl) !== domeWasIn) return true // (the dome's glass, from whichever side you're on)
+      if (play.hitAt(_pl, 0.12)) return true
+    }
+    return false
+  }
+  // what's under the middle of the view: the first solid thing along it, or 90 m off
+  const aimPoint = (out: THREE.Vector3) => {
+    let t = 2
+    while (t < 90 && !solidAt(out.copy(camB).addScaledVector(lookB, t))) t += 1.5
+    return out.copy(camB).addScaledVector(lookB, t)
+  }
+  const magicFrame: MagicFrame = { hand: handB, aim: 0, held: null, look: lookB, fly: 0, feet: walker.pos, vel: walker.vel, hits: solidAt }
+  magic.onHit = p => {
+    const d = p.distanceTo(walker.pos)
+    sound.pop(Math.min(1, 12 / (6 + d)))
+    magic.shake = Math.max(magic.shake, 0.06 / (1 + d * 0.15))
+    if (byTown(p, 330)) play.blast(toTown(p, _pl), 5.5, 15)
+  }
+  const doSlam = (power: number) => {
+    magic.slam(walker.pos, power)
+    sound.slam(8 + power * 24)
+    if (byTown(walker.pos, 300)) play.blast(toTown(walker.pos, _pl), 8 + 6 * power, 14 + 12 * power)
+  }
+  walker.onSlam = v => doSlam(Math.min(1, v / 24))
+  const cast = () => {
+    if (castWait > 0) return
+    castWait = 0.16
+    armT = 0.45
+    walker.suit.hand(handB)
+    _pd.copy(aimPoint(_pe)).sub(handB).normalize()
+    if (_pd.dot(lookB) < 0.3) _pd.copy(lookB) // (aimed at something right in front of you: straight along the view)
+    if (magic.cast(handB, _pd, walker.vel)) sound.zap()
+  }
+  const telekinesis = () => {
+    if (play.lifted) return play.release()
+    if (!byTown(walker.pos, 300)) return hud.say('', "Nothing loose out here to lift (in the old town: crates, barrels, chairs, balls…).", 4)
+    const b = play.pick(toTown(camB, _pe), _pl.copy(lookB).applyQuaternion(townQInv), 45)
+    // (only what you can see: nothing solid between it and the camera)
+    let seen = !!b
+    if (b) {
+      fromTown(b.p, heldB)
+      const d = camB.distanceTo(heldB)
+      _pd.copy(heldB).sub(camB).divideScalar(d)
+      for (let t = 0.5; seen && t < d - 1; t += 0.5) if (solidAt(_pe.copy(camB).addScaledVector(_pd, t))) seen = false
+    }
+    if (!b || !seen) return hud.say('', 'Look straight at something loose (a crate, a barrel, a chair, a ball) and press G.', 3)
+    play.lift(b)
+    sound.lift()
+  }
+  const fling = () => {
+    const b = play.lifted
+    if (!b) return
+    fromTown(b.p, heldB)
+    _pd.copy(aimPoint(_pe)).sub(heldB)
+    if (_pd.lengthSq() < 1 || _pd.dot(lookB) < 0) _pd.copy(lookB)
+    play.release(_pd.normalize().applyQuaternion(townQInv), 32)
+    sound.fling()
+    armT = 0.4
+  }
+  const blink = () => {
+    if (blinkWait > 0) return
+    if (walker.blink(24, _pb, _pd) < 0.8) return hud.say('', 'No room to blink that way.', 2)
+    blinkWait = 0.45
+    magic.blinked(_pb, _pd)
+    sound.blink()
+  }
+  const slowTime = () => {
+    const on = magic.slow <= 0
+    magic.slowFor(on ? 8 : 0)
+    sound.slowmo(on)
+    wasSlow = on
+  }
+  // Tab: the next figure, loaded now (each is about 14 MB), its maps sent to the GPU at once rather than when first drawn
+  const summon = async () => {
+    if (summoning) return
+    summoning = true
+    const i = (who + 1) % CAST.length, c = CAST[i]
+    hud.say('', `Summoning ${c.name}…`, 2)
+    try {
+      const m = await loadSuitModel(c.url)
+      walker.suit.dress(m, c)
+      walker.suit.reset()
+      const u = walker.suit.material.uniforms
+      for (const t of [u.uMap.value, u.uMR.value, u.uNormalMap.value] as (THREE.Texture | null)[]) if (t) renderer.initTexture(t)
+      who = i
+      remember(i)
+      magic.colours(c.aura, c.aura2)
+      if (where === 'foot') magic.blinked(walker.pos, walker.pos)
+      sound.summon()
+      hud.say('', `You're ${c.name} now. (Tab: someone else)`, 3)
+    } catch (e) {
+      console.error(e)
+      hud.say('', `${c.name} wouldn't come.`, 3)
+    }
+    summoning = false
+  }
+  // flying: kept to your side of the dome's glass (2 m off it), over the wall's top (under it, the wall does that)
+  const keepToDome = () => {
+    if (!byTown(walker.pos, 300)) return void (domeWasIn = false)
+    toTown(walker.pos, _pt)
+    const dy = _pt.y - DOME_Y, d = Math.hypot(_pt.x, dy, _pt.z), lim = domeWasIn ? DOME_R - 2 : DOME_R + 2
+    if (_pt.y > DOME.wall - 0.5 && (domeWasIn ? d > lim : d < lim)) {
+      _pd.set(_pt.x / d, dy / d, _pt.z / d) // (out from the sphere's centre)
+      fromTown(_pt.set(_pd.x * lim, DOME_Y + _pd.y * lim, _pd.z * lim), walker.pos)
+      _pd.applyQuaternion(w.townQuat)
+      const vn = walker.vel.dot(_pd)
+      if (domeWasIn ? vn > 0 : vn < 0) walker.vel.addScaledVector(_pd, -vn)
+    }
+    domeWasIn = underGlass(toTown(walker.pos, _pt))
+  }
+  // each frame, after the camera's placed: what you're doing with your hands, and the magic's light
+  const powers = (real: number, wdt: number) => {
+    castWait = Math.max(0, castWait - real)
+    blinkWait = Math.max(0, blinkWait - real)
+    armT = Math.max(0, armT - real)
+    const foot = where === 'foot' && sleepT < 0
+    if (foot) once('powers', () => hud.say('', `You're ${CAST[who].name}, and you have magic: F fly · click a bolt · G lift things, click to fling · Q blink · X slam · T slow time · Tab someone else.`, 10))
+    if (!foot) {
+      clickNow = castNow = false
+      if (play.lifted) play.release()
+    }
+    if (clickNow) {
+      // a click: fling what you hold by telekinesis; throw what you carry, or kick the ball at your feet; else a bolt
+      clickNow = false
+      if (play.lifted) fling()
+      else if (byTown(walker.pos, 300) && (play.held || play.kickable(toTown(walker.pos, _pt)))) throwNow = true
+      else castNow = true
+    }
+    if (castNow) (castNow = false), cast()
+    if (play.lifted) {
+      // held in the middle of the view, 5 m past your chest and a little over it (so the beam's seen from the side, not
+      // end on); let go if it's caught behind something
+      const out = Math.max(_pe.set(walker.pos.x, walker.pos.y + 1.35, walker.pos.z).sub(camB).dot(lookB), 0) + 5
+      _pe.copy(camB).addScaledVector(lookB, out)
+      _pe.y += 0.6
+      toTown(_pe, play.liftAt)
+      if (!byTown(walker.pos, 300) || fromTown(play.lifted.p, heldB).distanceTo(_pe) > 14) play.release()
+    }
+    if (wasSlow && magic.slow <= 0) (wasSlow = false), sound.slowmo(false)
+    walker.aim += ((foot && (armT > 0 || play.lifted) ? 1 : 0) - walker.aim) * (1 - Math.exp(-real * 12))
+    walker.suit.hand(handB)
+    magicFrame.aim = foot ? walker.aim : 0
+    magicFrame.held = play.lifted ? fromTown(play.lifted.p, heldB) : null
+    magicFrame.fly = foot && walker.flying ? 1 : 0
+    magic.update(wdt, real, magicFrame)
+    // your edges glow with it while you fly, cast or slow time
+    const glow = foot ? 0.12 * magicFrame.fly + 0.3 * walker.aim + 0.25 * magic.slowK : 0
+    ;(walker.suit.material.uniforms.uAura.value as THREE.Color).copy(magic.aura).multiplyScalar(glow * (domeIn > 0.5 ? K * 0.7 : 1))
+    sound.soar(foot && walker.flying ? domeIn * Math.min(1, walker.vel.length() / 30) : 0)
+  }
+
   // ---- the HUD's slow parts (10 Hz)
   let hudT = 0
   let helpKey = ''
@@ -688,7 +892,9 @@ export function startGame(w: World) {
     const k = (s: string) => s.split(' ').map(x => `<kbd>${x}</kbd>`).join('')
     if (where === 'tour') return ['tour', `<div>${k('H')}hide all this &nbsp;${k('V')}next camera &nbsp;${k('P')}performance</div>`]
     if (where === 'foot')
-      return ['foot', `<div>${k('W A S D')}walk &nbsp;${k('⇧')}run &nbsp;${k('Space')}jump (hold on a trampoline: higher) &nbsp;${k('E')}use · pick up &nbsp;click: throw · kick</div><div>${k('V')}first / third person &nbsp;${k('M')}map &nbsp;${k('[ ]')}mouse speed &nbsp;${k('Esc')}free the mouse</div>`]
+      return walker.flying
+        ? ['fly', `<div>${k('W A S D')}fly where you look &nbsp;${k('Space')}up &nbsp;${k('C')}down (on the ground: land) &nbsp;${k('⇧')}fast &nbsp;${k('F')}stop flying &nbsp;${k('X')}dive and slam</div><div>click: bolt &nbsp;${k('G')}lift · drop &nbsp;${k('Q')}blink &nbsp;${k('T')}slow time &nbsp;${k('Tab')}someone else &nbsp;${k('V')}first / third person</div>`]
+        : ['foot', `<div>${k('W A S D')}walk &nbsp;${k('⇧')}run &nbsp;${k('Space')}jump (hold on a trampoline: higher) &nbsp;${k('E')}use · pick up &nbsp;click: throw · kick · bolt</div><div>${k('F')}fly &nbsp;${k('G')}lift (then click: fling) &nbsp;${k('Q')}blink &nbsp;${k('X')}slam &nbsp;${k('T')}slow time &nbsp;${k('Tab')}someone else &nbsp;${k('V')}first / third person &nbsp;${k('M')}map &nbsp;${k('Esc')}free the mouse</div>`]
     const m = pilot.mode
     if (m === 'landed') return ['landed', `<div>${k('Space')}lift off &nbsp;${k('E')}step out &nbsp;${k(', .')}time warp</div><div>${k('V')}camera &nbsp;${k('H')}hide HUD</div>`]
     if (m === 'hover')
@@ -1071,6 +1277,8 @@ export function startGame(w: World) {
       walkWorld.pressurised = loc === 'hab' || loc === 'lift' || loc === 'cave' || (loc === 'lock' && cistern.pressure > 90) || homes.inside
       if (sleepT >= 0) walkInput.fwd = walkInput.right = 0
       walker.update(walkInput, dtReal, walkWorld)
+      if (walker.flying && loc !== 'outside') walker.flying = false
+      keepToDome()
       if (step === 'town' && Math.hypot(walker.pos.x - w.townPos.x, walker.pos.z - w.townPos.z) < 48) {
         hud.say('VARGA', "Welcome to Vesk Station. Forty years old, two thousand people, and the shielding's failing a little more every year. That's why we're digging the Cistern.", 10)
         hud.say('REN', "Told you it was a dump. A cosy dump. Teo's buying.", 6)
@@ -1117,6 +1325,9 @@ export function startGame(w: World) {
     if (where === 'foot') {
       walker.camera(_a, camQuat, dtReal)
       if (!walker.firstPerson && loc === 'outside') _a.y = Math.max(_a.y, groundY(_a.x, _a.y + 3, _a.z) + 0.4)
+      camB.copy(_a)
+      lookB.set(0, 0, -1).applyQuaternion(camQuat)
+      if (magic.shake > 0) _a.add(_pe.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(magic.shake * 2))
       baseToWorld(_a, camWorld)
       camQuat.premultiply(baseQuatWorld(_q))
       camera.quaternion.copy(camQuat)
@@ -1143,6 +1354,9 @@ export function startGame(w: World) {
       camera.lookAt(frozen.at)
       camWorld.copy(frozen.from)
     }
+    // your powers, and the world's time (slowed by them: you aren't)
+    const wdt = dtReal * (1 - 0.8 * magic.slowK)
+    powers(dtReal, wdt)
     camera.position.set(0, 0, 0)
     root.position.copy(camWorld).negate()
     const fov = where === 'foot' ? (walker.firstPerson ? 75 : 62) + walker.kick * 7 : 62 + pilot.boost * 16
@@ -1163,9 +1377,9 @@ export function startGame(w: World) {
     w.town.group.visible = !enclosed && _b.lengthSq() < 60e3 * 60e3
     w.town.update(time, dtReal)
     domeIn = updateAir(w.town.group, w.town.group.visible && nearBase && realm === 'home', time)
-    if (where === 'foot' && w.town.group.visible && nearBase && realm === 'home') townPlay(dtReal)
+    if (where === 'foot' && w.town.group.visible && nearBase && realm === 'home') townPlay(wdt)
     else sound.radio(0)
-    fireworks.update(dtReal)
+    fireworks.update(wdt)
     {
       // the dome's sky and its grass only from under it (from outside, through the glass, you see the town)
       const e = airUniforms.uEye.value, near = airUniforms.uDomeOn.value > 0 && Math.hypot(e.x, e.z) < DOME.r + 40 && e.y < 160
@@ -1240,6 +1454,7 @@ export function startGame(w: World) {
     finish.uniforms.toneMappingExposure.value = exposure * lids * lids
     finish.uniforms.uLook.value = domeIn
     finish.uniforms.uIndoor.value = homes.inside && where === 'foot' ? 1 : 0
+    finish.uniforms.uSlow.value = magic.slowK
     // (under the dome light is in Small Magic's units times K: what glows there is K times as bright)
     bloom.threshold = 2.2 * (1 + (K - 1) * domeIn)
     const day = realm === 'home' ? sunUp(camWorld) * (1 - THREE.MathUtils.smoothstep(camWorld.distanceTo(vesk.pos) - VESK.radius, 3000, 40000)) : 0

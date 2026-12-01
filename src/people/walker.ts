@@ -14,6 +14,10 @@ import { Suit, type Drive } from './suit'
 // What you see is smoothed where the body isn't: stepping up a kerb snaps the feet but eases the eye and the figure
 // up after them. The third-person camera rides a spring arm over your right shoulder and pulls in rather than go
 // through a wall.
+//
+// And you can fly (F; fx/magic.ts has the rest of your powers): where you look, Space up, C down, ⇧ fast, the body
+// tipping over into a flier's line as you speed up and banking into turns. A blink (Q) puts you up to 24 m on along
+// where you look, short of anything solid; a slam (X) from the air dives you into the ground.
 
 export const LEG = 0.9
 const R = 0.33 // body radius for collisions
@@ -33,7 +37,7 @@ export type WalkWorld = {
   more: Disc[] // the town's domes, tanks and towers
   rocks: { discs: Disc[]; count: number } // boulders near you
   pressurised: boolean
-  ring?: { x: number; z: number; r: number; w: number; gaps: number[]; gap: number } // the dome's wall (r, w half its thickness), open at its gates (angles; gap: half a gate's width, m)
+  ring?: { x: number; z: number; r: number; w: number; gaps: number[]; gap: number; top?: number } // the dome's wall (r, w half its thickness), open at its gates (angles; gap: half a gate's width, m), up to `top` (y)
   house?: Box[] // the walls and furniture of the house you're at (city/homes.ts)
   levels?: Level[] // floors and things to stand on that aren't the ground: a house's floor, a bed, a trampoline
   ceils?: Level[] // and ceilings over you
@@ -52,6 +56,13 @@ const _m = new THREE.Matrix4()
 const _p = new THREE.Vector3()
 const _t = new THREE.Vector3()
 const UP = new THREE.Vector3(0, 1, 0)
+const AX = new THREE.Vector3(1, 0, 0)
+const _qa = new THREE.Quaternion()
+const _qb = new THREE.Quaternion()
+const _d = new THREE.Vector3()
+const FLY = 10 // m/s flying, and flat out (⇧)
+const FLY_FAST = 30
+const FLY_TOP = 600 // m over the ground at most
 const NEAR_MAX = 64
 const ease = (dt: number, rate: number) => 1 - Math.exp(-dt * rate)
 // one step of a critically damped spring pulling x to `to` (its speed kept in v[axis]), exact for a constant target
@@ -84,6 +95,18 @@ export class Walker {
   flip = 0
   private flipRate = 0
   private flipEnd = 0
+  /** flying (F): see the top */
+  flying = false
+  private flyT = 0 // 0..1, eased in and out
+  private flyFast = 0 // 0 hovering .. 1 flat out
+  private tilt = 0 // rad the body's tipped forward, flying
+  private bankF = 0 // and rolled into a turn
+  private lastYawF = 0
+  /** 0..1: the right arm out to where you look (game.ts: casting, telekinesis) */
+  aim = 0
+  /** diving at the ground from a slam (X) in the air */
+  slamming = false
+  onSlam: (speed: number) => void = () => {}
   private buffered = 0 // s left on a press of Space
   private rising = false // going up from a jump, Space still held
   private world?: WalkWorld
@@ -109,6 +132,9 @@ export class Walker {
     sprint: false,
     look: 0,
     pitch: 0,
+    fly: 0,
+    flyFast: 0,
+    aim: 0,
     ground: (x, y, z) => (this.world ? this.groundAt(x, y, z, this.world) : this.pos.y),
   }
   firstPerson = localStorage.getItem('ll-view') === 'first'
@@ -129,7 +155,87 @@ export class Walker {
     this.lagY = 0
     this.lastY = p.y
     this.pivotSet = false
+    this.flying = this.slamming = false
+    this.flyT = this.tilt = this.bankF = 0
     this.suit.reset()
+  }
+
+  /** F: take off, or come down (you fall the rest of the way). */
+  toggleFly() {
+    this.flying = !this.flying
+    this.slamming = false
+    if (this.flying) {
+      this.grounded = false
+      this.flip = this.flipRate = 0
+      if (this.vel.y < 2.5) this.vel.y = 2.5 // (up off the ground)
+    }
+    return this.flying
+  }
+
+  /** X: from the air, a dive at the ground (`onSlam` when you hit it); on the ground, false (the blast is now). */
+  slam() {
+    if (this.grounded && !this.flying) return false
+    this.flying = false
+    this.slamming = true
+    this.vel.set(this.vel.x * 0.15, -24, this.vel.z * 0.15)
+    return true
+  }
+
+  /** Q: on along where you look, up to `max` m, short of anything solid (on foot it follows the ground, and stops at a
+   * drop or a rise over a metre and a half). `from`, `to`: where you were and are (base frame). Returns how far. */
+  blink(max: number, from: THREE.Vector3, to: THREE.Vector3) {
+    const w = this.world
+    from.copy(this.pos)
+    to.copy(this.pos)
+    if (!w) return 0
+    const cp = Math.cos(this.camPitch)
+    const dir = this.flying ? _d.set(-Math.sin(this.camYaw) * cp, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cp) : _d.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw))
+    let went = 0
+    for (let s = 0.4; s <= max; s += 0.4) {
+      _t.copy(to).addScaledVector(dir, 0.4)
+      if (this.flying) {
+        const gy = w.groundY(_t.x, _t.y, _t.z)
+        if (_t.y < gy) _t.y = gy
+      } else {
+        const gy = this.groundAt(_t.x, to.y + 1.0, _t.z, w)
+        if (!Number.isFinite(gy) || gy > to.y + 1.5 || gy < to.y - 1.5) break
+        _t.y = gy
+      }
+      if (this.blocked(_t, w)) break
+      to.copy(_t)
+      went = s
+    }
+    this.pos.copy(to)
+    this.vel.copy(dir).multiplyScalar(this.flying ? 6 : 3)
+    if (!this.flying) this.vel.y = 0
+    this.lastY = to.y
+    this.lagY = 0
+    return went
+  }
+
+  // is the body at feet p in something solid? (the blink)
+  private blocked(p: THREE.Vector3, w: WalkWorld) {
+    const inBox = (b: Box) => !(b.on && !b.on()) && p.y + 1.8 > b.y0 && p.y < b.y1 && p.x > b.x0 - R && p.x < b.x1 + R && p.z > b.z0 - R && p.z < b.z1 + R
+    const inDisc = (c: Disc) => p.y + 1.8 > c.y0 && p.y < c.y1 && Math.hypot(p.x - c.x, p.z - c.z) < c.r + R
+    for (const b of w.cistern.walls) if (inBox(b)) return true
+    for (const b of w.boxes) if (inBox(b)) return true
+    if (w.house) for (const b of w.house) if (inBox(b)) return true
+    for (const c of w.cistern.discs) if (inDisc(c)) return true
+    for (const c of w.extra) if (inDisc(c)) return true
+    for (const c of w.more) if (inDisc(c)) return true
+    for (let i = 0; i < w.rocks.count; i++) if (inDisc(w.rocks.discs[i])) return true
+    const ring = w.ring
+    if (ring && !(ring.top !== undefined && p.y > ring.top)) {
+      const d = Math.hypot(p.x - ring.x, p.z - ring.z)
+      if (Math.abs(d - ring.r) < ring.w + R) {
+        const a = Math.atan2(p.z - ring.z, p.x - ring.x)
+        let gate = false
+        for (const g of ring.gaps) if (Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) * ring.r < ring.gap) gate = true
+        if (!gate) return true
+      }
+    }
+    if (w.ceils) for (const c of w.ceils) if (p.y + 1.85 > levelAt(c, p.x, p.z) && p.y < levelAt(c, p.x, p.z)) return true
+    return false
   }
 
   toggleView() {
@@ -174,37 +280,56 @@ export class Walker {
     const len = Math.hypot(ix, iz)
     if (len > 1) (ix /= len), (iz /= len)
     const inside = w.pressurised
-    const speed = input.slow ? (inside ? 1.2 : 1.6) : input.fast ? (inside ? 4.2 : 7.2) : inside ? 2.6 : 4.4
-    const wx = (fwd.x * ix + right.x * iz) * speed, wz = (fwd.z * ix + right.z * iz) * speed
-    // boots grip: speed comes on in about a tenth of a second and goes off a little faster (never more than 40 m/s²);
-    // in the air you can still steer a little (the suit's thrusters, say)
-    const rate = this.grounded ? (len > 0 ? 9 : 12) : 1.4
-    let dx = (wx - this.vel.x) * ease(dt, rate), dz = (wz - this.vel.z) * ease(dt, rate)
-    const dl = Math.hypot(dx, dz), lim = 40 * dt
-    if (dl > lim) (dx *= lim / dl), (dz *= lim / dl)
-    this.vel.x += dx
-    this.vel.z += dz
-    const vh = Math.hypot(this.vel.x, this.vel.z)
-    this.froude = (vh * vh) / (g * LEG)
-
-    // the jump: kept a moment if pressed early, allowed a moment after stepping off an edge, cut short if let go
-    if (input.jump) this.buffered = BUFFER
-    input.jump = false
-    this.buffered = Math.max(0, this.buffered - dt)
-    this.air = this.grounded ? 0 : this.air + dt
-    if (this.buffered > 0 && this.air < COYOTE && this.vel.y <= 0.5) {
-      this.vel.y = inside ? 2.0 : 2.7 // inside: 1.2 m (the hab's ceiling); outside: 2.2 m up, 3.3 s in the air
-      this.grounded = false
-      this.air = COYOTE
+    const fly = this.flying
+    let vh: number
+    if (fly) {
+      // flying: along where you look (its pitch too), sideways level, Space straight up and C down; it comes on over
+      // a third of a second (flat out, over half a second) and nothing pulls you down
+      const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch)
+      const spd = input.fast ? FLY_FAST : FLY, up = (input.hold ? 1 : 0) - (input.slow ? 1 : 0)
+      const k = ease(dt, input.fast ? 1.8 : 3)
+      this.vel.x += ((fwd.x * cp * ix + right.x * iz) * spd - this.vel.x) * k
+      this.vel.y += ((sp * ix + up * 0.75) * spd - this.vel.y) * k
+      this.vel.z += ((fwd.z * cp * ix + right.z * iz) * spd - this.vel.z) * k
+      vh = Math.hypot(this.vel.x, this.vel.z)
+      this.froude = 0
+      input.jump = false
       this.buffered = 0
-      this.rising = true
-      this.onJump()
-    }
-    if (this.rising && (!input.hold || this.vel.y <= 0)) {
-      if (this.vel.y > 0) this.vel.y *= 0.5
       this.rising = false
+      this.air = COYOTE
+    } else {
+      const speed = input.slow ? (inside ? 1.2 : 1.6) : input.fast ? (inside ? 4.2 : 7.2) : inside ? 2.6 : 4.4
+      const wx = (fwd.x * ix + right.x * iz) * speed, wz = (fwd.z * ix + right.z * iz) * speed
+      // boots grip: speed comes on in about a tenth of a second and goes off a little faster (never more than 40 m/s²);
+      // in the air you can still steer a little (the suit's thrusters, say)
+      const rate = this.grounded ? (len > 0 ? 9 : 12) : 1.4
+      let dx = (wx - this.vel.x) * ease(dt, rate), dz = (wz - this.vel.z) * ease(dt, rate)
+      const dl = Math.hypot(dx, dz), lim = 40 * dt
+      if (dl > lim) (dx *= lim / dl), (dz *= lim / dl)
+      this.vel.x += dx
+      this.vel.z += dz
+      vh = Math.hypot(this.vel.x, this.vel.z)
+      this.froude = (vh * vh) / (g * LEG)
+
+      // the jump: kept a moment if pressed early, allowed a moment after stepping off an edge, cut short if let go
+      if (input.jump) this.buffered = BUFFER
+      input.jump = false
+      this.buffered = Math.max(0, this.buffered - dt)
+      this.air = this.grounded ? 0 : this.air + dt
+      if (this.buffered > 0 && this.air < COYOTE && this.vel.y <= 0.5) {
+        this.vel.y = inside ? 2.0 : 2.7 // inside: 1.2 m (the hab's ceiling); outside: 2.2 m up, 3.3 s in the air
+        this.grounded = false
+        this.air = COYOTE
+        this.buffered = 0
+        this.rising = true
+        this.onJump()
+      }
+      if (this.rising && (!input.hold || this.vel.y <= 0)) {
+        if (this.vel.y > 0) this.vel.y *= 0.5
+        this.rising = false
+      }
+      this.vel.y -= g * dt
     }
-    this.vel.y -= g * dt
     this.pos.addScaledVector(this.vel, dt)
 
     // walls and discs (in plan view, if they overlap you vertically)
@@ -225,11 +350,19 @@ export class Walker {
         const cy = levelAt(c, p.x, p.z)
         if (cy > p.y + 1.0 && p.y + 1.85 > cy) (p.y = cy - 1.85), (this.vel.y = Math.min(this.vel.y, 0))
       }
-    const gy = this.groundAt(p.x, p.y, p.z, w)
+    let gy = this.groundAt(p.x, p.y, p.z, w)
+    // (flying fast into a hillside: the ground's wherever it is, not only a step up)
+    if (fly && p.y > -20) gy = Math.max(gy, w.groundY(p.x, p.y, p.z))
     const under = this.under
     this.ground = gy
     const wasAir = !this.grounded
-    if (p.y <= gy || (this.grounded && p.y - gy < 0.35 && this.vel.y <= 0)) {
+    if (fly) {
+      if (p.y < gy) (p.y = gy), (this.vel.y = Math.max(this.vel.y, 0))
+      if (p.y > gy + FLY_TOP) (p.y = gy + FLY_TOP), (this.vel.y = Math.min(this.vel.y, 0))
+      // down on the ground and still pushing down: you land
+      if (p.y - gy < 0.05 && input.slow) this.flying = false
+      this.grounded = false
+    } else if (p.y <= gy || (this.grounded && p.y - gy < 0.35 && this.vel.y <= 0)) {
       if (p.y < gy - 0.01 || this.vel.y <= 0) {
         const bounce = under?.bounce ?? 0
         if (wasAir && bounce > 0 && this.vel.y < -1.2) {
@@ -241,13 +374,15 @@ export class Walker {
           this.rising = false
           this.air = COYOTE
           this.dip = 0.12
+          if (this.slamming) (this.slamming = false), this.onSlam(-this.vel.y)
           this.onBounce(v, bounce)
           // high enough, and you go over: a flip (two at the top), timed to land feet first
           if (v > 6 && !this.firstPerson && this.flip === 0) (this.flipEnd = (v > 7.5 ? 2 : 1) * Math.PI * 2), (this.flipRate = this.flipEnd / ((2 * v) / g))
         } else {
           if (wasAir && this.vel.y < -0.8) {
             this.dip = Math.min(0.22, -this.vel.y * 0.06)
-            this.onLand(-this.vel.y)
+            if (this.slamming) (this.slamming = false), (this.dip = 0.3), this.onSlam(-this.vel.y)
+            else this.onLand(-this.vel.y)
           }
           p.y = gy
           if (this.vel.y < 0) this.vel.y = 0
@@ -272,12 +407,26 @@ export class Walker {
 
     // the body turns to where you look in first person, to where you go in third
     if (this.firstPerson) this.yaw = this.camYaw
-    else if (vh > 0.15 && len > 0) {
+    else if (fly) {
+      // flying: facing the way you go once you're going, where you look while you hover
+      const want = vh > 4 ? Math.atan2(-this.vel.x, -this.vel.z) : this.camYaw
+      this.yaw += Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw)) * ease(dt, 6)
+    } else if (vh > 0.15 && len > 0) {
       const want = Math.atan2(-this.vel.x, -this.vel.z)
       let d = want - this.yaw
       d = Math.atan2(Math.sin(d), Math.cos(d))
       this.yaw += d * ease(dt, 11)
     }
+    // flying: the body tips over into the line it flies (upright going up, head first diving), more the faster it goes,
+    // and banks into turns
+    const v3 = this.vel.length(), fast = fly ? THREE.MathUtils.smoothstep(v3, 3, 22) : 0
+    this.flyT += ((fly ? 1 : 0) - this.flyT) * ease(dt, fly ? 5 : 7)
+    this.flyFast += (fast - this.flyFast) * ease(dt, 4)
+    const tiltTo = fly ? (Math.PI / 2 - Math.atan2(this.vel.y, vh)) * this.flyFast : 0
+    this.tilt += (tiltTo - this.tilt) * ease(dt, 5)
+    const yawRate = Math.atan2(Math.sin(this.yaw - this.lastYawF), Math.cos(this.yaw - this.lastYawF)) / Math.max(dt, 1e-4)
+    this.lastYawF = this.yaw
+    this.bankF += ((fly ? THREE.MathUtils.clamp(-yawRate * v3 * 0.045, -1.0, 1.0) * this.flyFast : 0) - this.bankF) * ease(dt, 4)
     const lope = this.froude > 0.5 && !inside
     this.gait = vh < 0.08 ? 'stand' : input.fast && vh > 3 ? 'sprint' : lope ? 'lope' : 'walk'
     this.kick += ((input.fast && vh > 5 && this.grounded ? 1 : 0) - this.kick) * ease(dt, 3)
@@ -296,9 +445,19 @@ export class Walker {
     d.sprint = input.fast && vh > 4
     d.look = Math.atan2(Math.sin(this.camYaw - this.yaw), Math.cos(this.camYaw - this.yaw))
     d.pitch = this.camPitch
+    d.fly = this.flyT
+    d.flyFast = this.flyFast
+    d.aim = this.aim
     this.suit.group.position.copy(d.pos)
     this.suit.group.rotation.set(0, this.yaw, 0)
-    if (this.flip > 0) {
+    if (this.flyT > 0.001) {
+      // (tipped and banked over the hips, a metre up; bobbing a little as you hover)
+      const t = this.tilt * this.flyT, hp = 1.0, g = this.suit.group
+      g.quaternion.setFromAxisAngle(UP, this.yaw).multiply(_qa.setFromAxisAngle(AX, -t)).multiply(_qb.setFromAxisAngle(UP, this.bankF * this.flyT))
+      g.position.y += hp - hp * Math.cos(t) + 0.05 * Math.sin(performance.now() * 0.0021) * (1 - this.flyFast) * this.flyT
+      g.position.x += hp * Math.sin(t) * Math.sin(this.yaw)
+      g.position.z += hp * Math.sin(t) * Math.cos(this.yaw)
+    } else if (this.flip > 0) {
       // (over the hips, a metre up: the feet go round them)
       const f = this.flip, hp = 1.0
       this.suit.group.rotation.set(f, this.yaw, 0, 'YXZ')
@@ -342,6 +501,7 @@ export class Walker {
   // a ring wall: kept to whichever side of it you're on, except through a gate
   private wall(ring: NonNullable<WalkWorld['ring']>) {
     const p = this.pos, ex = p.x - ring.x, ez = p.z - ring.z, d = Math.hypot(ex, ez)
+    if (ring.top !== undefined && p.y > ring.top) return // (over it, flying: the glass is game.ts's)
     if (d < 1e-6 || Math.abs(d - ring.r) >= ring.w + R) return
     const a = Math.atan2(ez, ex)
     for (const g of ring.gaps) {
@@ -400,7 +560,7 @@ export class Walker {
       if (y > c.y0 - m && y < c.y1 + m && Math.hypot(x - c.x, z - c.z) < c.r + m) return true
     }
     const ring = w.ring
-    if (ring) {
+    if (ring && !(ring.top !== undefined && y > ring.top)) {
       const d = Math.hypot(x - ring.x, z - ring.z)
       if (Math.abs(d - ring.r) < ring.w + m) {
         const a = Math.atan2(z - ring.z, x - ring.x)
@@ -425,13 +585,15 @@ export class Walker {
       // the pivot over the right shoulder follows on a stiff spring (tighter across than up and down, so the gait's
       // bounce and the steps are taken out); the arm is a little longer at a run
       const right = _r.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw))
-      _p.copy(this.pos).setY(shownY + 1.62).addScaledVector(right, 0.5)
+      _p.copy(this.pos).setY(shownY + 1.62 + 0.45 * this.flyFast).addScaledVector(right, 0.5)
+      // (flying, the pivot's led by your speed: the spring below would otherwise trail 2v/k behind, metres at speed)
+      if (this.flyT > 0.01) (_p.x += (this.vel.x * 2 * this.flyT) / 16), (_p.y += (this.vel.y * 2 * this.flyT) / 9), (_p.z += (this.vel.z * 2 * this.flyT) / 16)
       if (!this.pivotSet || this.pivot.distanceToSquared(_p) > 25) this.pivot.copy(_p), this.pivotV.set(0, 0, 0), (this.pivotSet = true)
       const h = Math.min(dt, 0.05)
       this.pivot.x = spring(this.pivot.x, _p.x, this.pivotV, 'x', 16, h)
       this.pivot.y = spring(this.pivot.y, _p.y, this.pivotV, 'y', 9, h)
       this.pivot.z = spring(this.pivot.z, _p.z, this.pivotV, 'z', 16, h)
-      const want = 2.9 + 0.6 * this.kick
+      const want = 2.9 + 0.6 * this.kick + 1.3 * this.flyFast
       // pull in to the first thing in the way (marched out from the pivot), and ease back out
       let reach = want
       const w = this.world

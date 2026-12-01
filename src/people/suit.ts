@@ -6,9 +6,9 @@ import { baseLight } from '../render/lit'
 import { AIR_GLSL, K, airUniforms } from '../city/air'
 import { ROOM_GLSL, roomUniforms } from '../city/homes'
 
-// You, in a surface suit (AGENTS.md "The figure"). The suit is a model (`astronaut.glb`: Grab3D's "Astronaut in
-// Spacesuit", CC0, AI-assisted; see LICENSES/astronaut-grab3d.txt): one skinned mesh of 300k triangles on a 24-bone
-// humanoid rig, with 2K colour, roughness/metal and normal maps. Its own walk and run clips aren't used.
+// You (AGENTS.md "The figure"). The figure is a model, one of five (cast.ts: Grab3D's astronaut, wizard, ninja, knight
+// and cyborg, CC0, AI-assisted; see LICENSES/): one skinned mesh of about 300k triangles on a 24-bone humanoid rig,
+// with 2K colour, roughness/metal and normal maps. Their own walk and run clips aren't used.
 //
 // It's animated in code (`animate`) on a skeleton of our own that nothing draws: a gait cycle whose stride and cadence
 // follow the speed, feet planted in the world for their stance and swung on an arc to where they'll land (so they
@@ -23,9 +23,8 @@ import { ROOM_GLSL, roomUniforms } from '../city/homes'
 // haze. GGX on the model's own maps, reflecting an analytic sky (black over lit regolith outside; blue over the meadow
 // under the dome), with dust on the boots.
 
-export const SUIT_URL = new URL('./astronaut.glb', import.meta.url).href
-/** The model, loading (start it early: it's 14 MB). */
-export const loadSuitModel = () => new GLTFLoader().loadAsync(SUIT_URL)
+/** A model, loading (start it early: it's 14 MB). */
+export const loadSuitModel = (url: string) => new GLTFLoader().loadAsync(url)
 
 // our skeleton: [name, parent, offset from it (m)] (dress() moves the hips and legs to the model's)
 const BONES: [string, number, [number, number, number]][] = [
@@ -86,8 +85,8 @@ const SUIT_VERT = /* glsl */ `
   }`
 
 const SUIT_FRAG = /* glsl */ `
-  uniform vec3 uSun, uUp, uAmb, uDust;
-  uniform float uSunI, uSunVis, uFill;
+  uniform vec3 uSun, uUp, uAmb, uDust, uAura;
+  uniform float uSunI, uSunVis, uFill, uVisor, uWhite;
   uniform sampler2D uMap, uMR, uNormalMap;
   varying vec3 vPos, vN, vRest;
   varying vec2 vUv;
@@ -124,7 +123,7 @@ const SUIT_FRAG = /* glsl */ `
     vec2 mr = texture(uMR, vUv).gb;
     float rough = clamp(mr.x, 0.045, 1.0), metal = clamp(mr.y, 0.0, 1.0);
     // the visor (gold, metal) is near a mirror: the model's maps have it at 0.33 (its smudges stay rougher)
-    float visor = step(0.85, metal) * step(alb.b * 2.2, alb.r);
+    float visor = uVisor * step(0.85, metal) * step(alb.b * 2.2, alb.r);
     rough = mix(rough, max(rough * 0.25, 0.045), visor);
     // regolith (or the meadow's dirt) on the boots and shins, thinning up the legs; it dulls the suit
     float dust = (1.0 - smoothstep(0.02, 0.55, vRest.y)) * (1.0 - metal);
@@ -153,8 +152,8 @@ const SUIT_FRAG = /* glsl */ `
       // Vesk: the sun and its shadows, the sunlit ground's glow from below, a black sky, the lamps; a little fill so a
       // figure in black shade still reads
       // (the suit's white is near 0.9: in the raw sun that's over bloom's threshold, so it's held to about 0.6 here,
-      // as bright as anything lit gets without glowing)
-      float sunK = 3.4 * sunOn * (0.025 + 0.975 * sh) * 0.66;
+      // as bright as anything lit gets without glowing; uWhite, by the figure)
+      float sunK = 3.4 * sunOn * (0.025 + 0.975 * sh) * uWhite;
       float groundGlow = 0.14 * max(up, 0.0) * 3.4 * uSunI * uSunVis;
       vec3 env = vec3(groundGlow * 0.5) * (1.0 - smoothstep(-w, w, rU));
       vec3 o = dif * (nlc * sunK + groundGlow * (0.5 - 0.5 * dot(n, uUp)) * ao + uAmb * ao + uFill * (0.3 + 0.7 * nv) * ao);
@@ -189,7 +188,9 @@ const SUIT_FRAG = /* glsl */ `
       mat3 rm = mat3(uRoomInv);
       col = mix(col, roomLight(alb, l, normalize(rm * n), normalize(rm * V), 1.0 - rough, metal, ao * roomAO(l)), inR);
     }
-    gl_FragColor = vec4(under > 0.0 && (inR < 0.5 || uRYou.w < 0.5) ? air(col, vPos, uSun) : col, 1.0);
+    col = under > 0.0 && (inR < 0.5 || uRYou.w < 0.5) ? air(col, vPos, uSun) : col;
+    // your magic's glow round your edges while you fly or cast (fx/magic.ts)
+    gl_FragColor = vec4(col + uAura * pow(1.0 - nv, 3.0), 1.0);
   }`
 
 export function suitMaterial() {
@@ -206,6 +207,9 @@ export function suitMaterial() {
       uAmb: { value: new THREE.Color(0.006, 0.006, 0.007) },
       uFill: { value: 0.035 },
       uDust: { value: new THREE.Color(0.32, 0.3, 0.27) },
+      uVisor: { value: 1 },
+      uWhite: { value: 0.66 },
+      uAura: { value: new THREE.Color(0, 0, 0) },
       uMap: { value: null },
       uMR: { value: null },
       uNormalMap: { value: null },
@@ -228,6 +232,9 @@ export type Drive = {
   sprint: boolean
   look: number // where the eye looks, against the body (rad, + to the left)
   pitch: number // and up (rad)
+  fly: number // 0..1: flying (the walker tilts the body; here the legs trail and the arms take a flier's pose)
+  flyFast: number // 0..1: hovering .. flat out
+  aim: number // 0..1: the right arm out to where you look (casting, or holding something by telekinesis)
   ground: (x: number, y: number, z: number) => number
 }
 
@@ -258,6 +265,8 @@ export class Suit {
   readonly group = new THREE.Group()
   /** the model's mesh, once dressed */
   mesh: THREE.SkinnedMesh | null = null
+  private holder: THREE.Group | null = null
+  private isShown = true
   readonly material = suitMaterial()
   private readonly bones: THREE.Bone[] = []
   private readonly G = BONES.map(() => new THREE.Quaternion()) // our bones' turns, in the group's frame
@@ -307,8 +316,19 @@ export class Suit {
     this.group.add(this.bones[0])
   }
 
-  /** Put the model on: our skeleton takes its proportions, and its bones are driven by ours from now on. */
-  dress(model: { scene: THREE.Object3D }) {
+  /** Put the model on: our skeleton takes its proportions, and its bones are driven by ours from now on. Dressing
+   * again (another figure) puts the last one away for good: its mesh and maps are freed. */
+  dress(model: { scene: THREE.Object3D }, look: { visor: number; white: number } = { visor: 1, white: 0.66 }) {
+    if (this.holder) {
+      this.group.remove(this.holder)
+      const u = this.material.uniforms
+      for (const t of [u.uMap.value, u.uMR.value, u.uNormalMap.value] as (THREE.Texture | null)[]) t?.dispose()
+      this.mesh?.geometry.dispose()
+      this.mesh?.skeleton.dispose()
+      this.holder = null
+      this.mesh = null
+      this.rig = null
+    }
     const holder = new THREE.Group()
     holder.rotation.y = Math.PI // (it faces +z)
     holder.add(model.scene)
@@ -394,14 +414,18 @@ export class Suit {
     u.uMap.value = old.map
     u.uMR.value = old.metalnessMap ?? old.roughnessMap
     u.uNormalMap.value = old.normalMap
+    u.uVisor.value = look.visor
+    u.uWhite.value = look.white
     for (const t of [old.map, old.metalnessMap, old.normalMap]) if (t) t.anisotropy = 4
     old.dispose()
     m.material = this.material
     m.frustumCulled = false
     m.layers.enable(CASTER)
     this.mesh = m
+    this.holder = holder
     holder.updateMatrixWorld(true)
     this.group.add(holder)
+    this.shown = this.isShown
     this.retarget()
   }
 
@@ -429,6 +453,14 @@ export class Suit {
     rig.list[0].bone.position.copy(B[J.pelvis].position).applyQuaternion(G[J.root]).add(B[J.root].position).applyMatrix4(rig.armInv)
   }
 
+  /** Where the right hand's palm is, in the group's parent's frame (the base's): spells come from it. */
+  hand(out: THREE.Vector3) {
+    out.set(0, -0.09, -0.02)
+    for (let b: THREE.Object3D | null = this.bones[J.handR]; b && b !== this.group; b = b.parent) b.updateMatrix(), out.applyMatrix4(b.matrix)
+    this.group.updateMatrix()
+    return out.applyMatrix4(this.group.matrix)
+  }
+
   /** Stand afresh where the walker is put (feet under the hips). */
   reset() {
     this.started = false
@@ -441,6 +473,7 @@ export class Suit {
 
   /** In first person you don't see yourself, but you still cast a shadow. */
   set shown(v: boolean) {
+    this.isShown = v
     if (!this.mesh) return
     if (v) this.mesh.layers.enable(0)
     else this.mesh.layers.disable(0)
@@ -577,6 +610,18 @@ export class Suit {
       hipY = THREE.MathUtils.lerp(hipY, this.pelvis0 - 0.005, ap)
       this.toeBend[0] = this.toeBend[1] = 0
     }
+    // flying: the legs hang together and trail as the body tips forward, toes pointed, the left knee a little bent
+    const fl = d.fly, fast = d.flyFast
+    if (fl > 0.001) {
+      for (let i = 0; i < 2; i++) {
+        const s = this.feet[i].side, L = this.L1[i] + this.L2[i], bent = i ? 0.05 : 0.3 - 0.12 * fast
+        _c.set(s * 0.07, this.pelvis0 + this.hipAt[i].y - (0.99 - bent * 0.4) * L + 0.01 * Math.sin(this.time * 2.3 + i * 2), 0.03 + bent * 0.45)
+        tgt[i].lerp(_c, fl)
+        pitchF[i] = THREE.MathUtils.lerp(pitchF[i], 0.8, fl)
+      }
+      hipY = THREE.MathUtils.lerp(hipY, this.pelvis0, fl)
+      this.toeBend[0] = this.toeBend[1] = 0
+    }
     this.bob = hipY - this.hip0
     // (over the foot that's down: the left's mid-stance is at duty/2)
     const mid = Math.cos(ph - duty * Math.PI)
@@ -584,7 +629,7 @@ export class Suit {
     // the hips turn with the legs, the arms against them: both from how far apart the feet are (+: the left behind)
     const spread = clamp(tgt[0].z - tgt[1].z, -1.4, 1.4)
     // lean into speed (forward) and into turns (sideways)
-    const wantLean = clamp(0.02 + 0.026 * v + (d.sprint ? 0.06 : 0) * r, -0.1, 0.32)
+    const wantLean = clamp(0.02 + 0.026 * v + (d.sprint ? 0.06 : 0) * r, -0.1, 0.32) * (1 - fl)
     this.lean += (wantLean - this.lean) * ease(dt, 4)
     this.bank += (clamp(this.turn * v * 0.035, -0.3, 0.3) - this.bank) * ease(dt, 5)
     B[J.root].rotation.set(0, 0, this.bank * ss(v, 1, 3))
@@ -646,6 +691,23 @@ export class Suit {
       arm.rotation.set(sw + 0.05 + 0.25 * ap + this.lean * 1.0, -s * 0.08 * r, s * abd, 'XYZ')
       fore.rotation.set(elbow + Math.max(0, sw) * 0.35 * (1 - r) + 0.3 * ap, 0, 0)
       hand.rotation.set(0.1 + 0.15 * r, s * 0.1, 0)
+      if (fl > 0.001) {
+        // hovering: arms a little out and forward, treading the air; flat out: the right fist ahead, the left along
+        // the side
+        const lead = i === 1, bob = 0.07 * Math.sin(this.time * 2.2 + i * 1.3) * (1 - fast)
+        const ax = THREE.MathUtils.lerp(0.3 + bob, lead ? 2.85 : -0.2, fast), az = THREE.MathUtils.lerp(0.6, lead ? 0.1 : 0.14, fast)
+        const fx = THREE.MathUtils.lerp(0.55, lead ? 0.05 : 0.15, fast)
+        arm.rotation.set(THREE.MathUtils.lerp(arm.rotation.x, ax, fl), THREE.MathUtils.lerp(arm.rotation.y, 0, fl), THREE.MathUtils.lerp(arm.rotation.z, s * az, fl), 'XYZ')
+        fore.rotation.x = THREE.MathUtils.lerp(fore.rotation.x, fx, fl)
+        hand.rotation.x = THREE.MathUtils.lerp(hand.rotation.x, lead ? -0.1 : 0.2, fl)
+      }
+      if (i === 1 && d.aim > 0.001) {
+        // the right arm out to where you look, the palm open toward it
+        const a = d.aim, chestUp = -(-this.lean * 0.75 + 0.1 * ap)
+        arm.rotation.set(THREE.MathUtils.lerp(arm.rotation.x, 1.5 + clamp(d.pitch, -0.9, 1.0) * 0.95 + chestUp, a), THREE.MathUtils.lerp(arm.rotation.y, 0.25, a), THREE.MathUtils.lerp(arm.rotation.z, 0.12, a), 'XYZ')
+        fore.rotation.x = THREE.MathUtils.lerp(fore.rotation.x, 0.1, a)
+        hand.rotation.set(THREE.MathUtils.lerp(hand.rotation.x, -0.55, a), 0, 0)
+      }
     }
     this.retarget()
   }

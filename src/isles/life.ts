@@ -7,7 +7,7 @@ import type { Glow } from './village'
 // glow as if they'd kept the day's light, and white birds wheeling far out. Every one is worked out in the vertex
 // shader from a seed and the time: nothing moves on the CPU.
 
-export function buildLife(glows: Glow[]) {
+export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
   const uniforms = { ...litUniforms(), uViewH: { value: 800 } }
   const r = rng(123)
 
@@ -187,7 +187,125 @@ export function buildLife(glows: Glow[]) {
   halos.frustumCulled = false
   halos.renderOrder = 8
 
+  // ---- lights that move: the fire's flames (kind 0: tongues, turned to the eye about the upright), and at night sky
+  // lanterns let go round the village, rising and drifting off on the wind until they're out of sight (kind 1).
+  // One draw; every one worked out here from its seed and the time.
+  const F = 7, LN = 56, LT = F + LN
+  const lA = new Float32Array(LT * 4), lB = new Float32Array(LT * 4)
+  for (let i = 0; i < F; i++) {
+    const a = (i / F) * Math.PI * 2 + r(), d = i ? 0.15 + r() * 0.25 : 0
+    lA.set([fireAt.x + Math.cos(a) * d, fireAt.y - 0.05, fireAt.z + Math.sin(a) * d, 0], i * 4)
+    lB.set([r(), 0, i ? 0.8 + r() * 0.4 : 1.5, i ? 0.95 + r() * 0.55 : 2.0], i * 4)
+  }
+  for (let i = 0; i < LN; i++) {
+    // (from round the fire, and from all over the village)
+    let x = 0, z = 0
+    if (i < 14) {
+      const a = r() * Math.PI * 2, d = 2.5 + r() * 3
+      ;(x = fireAt.x + Math.cos(a) * d), (z = fireAt.z + Math.sin(a) * d)
+    } else
+      for (;;) {
+        const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 50
+        ;(x = Math.cos(a) * d), (z = Math.sin(a) * d)
+        if (d < rimAt(MAIN, a) - 6) break
+      }
+    lA.set([x, groundY(x, 0, z) + 1.2, z, 1], (F + i) * 4)
+    lB.set([r(), 70 + r() * 60, 0.32 + r() * 0.08, 0.5 + r() * 0.35], (F + i) * 4)
+  }
+  const lq = new THREE.PlaneGeometry(2, 2), lg = new THREE.InstancedBufferGeometry()
+  lg.setAttribute('position', lq.getAttribute('position'))
+  lg.setIndex(lq.getIndex())
+  lg.setAttribute('iA', new THREE.InstancedBufferAttribute(lA, 4))
+  lg.setAttribute('iB', new THREE.InstancedBufferAttribute(lB, 4))
+  lg.instanceCount = LT
+  const lights = new THREE.Mesh(
+    lg,
+    new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        uniform float uNow, uNight;
+        uniform vec4 uWind;
+        attribute vec4 iA, iB; // where (xyz), kind; seed, period, size (half-width), rise (m/s) or height
+        varying vec2 vQ;
+        varying float vKind, vA, vSeed;
+        void main() {
+          vec3 c = iA.xyz;
+          vec2 half_;
+          vKind = iA.w;
+          vSeed = iB.x;
+          if (iA.w < 0.5) {
+            // a tongue of flame: standing on the fire, its height breathing
+            float h = iB.w * (0.85 + 0.2 * sin(uNow * 7.0 + iB.x * 40.0) * sin(uNow * 3.1 + iB.x * 9.0));
+            half_ = vec2(iB.z * 0.42, h * 0.5);
+            c.y += half_.y;
+            vA = 1.0;
+          } else {
+            // a lantern: let go at night, rising, the wind taking it
+            float age = mod(uNow + iB.x * iB.y, iB.y);
+            float rise = age * iB.w + 0.6 * smoothstep(0.0, 4.0, age);
+            vec2 wind = normalize(uWind.xy + vec2(0.001)) * age * 0.55;
+            c += vec3(wind.x + sin(age * 0.4 + iB.x * 30.0) * 1.2, rise, wind.y + cos(age * 0.33 + iB.x * 20.0) * 1.2);
+            vA = uNight * smoothstep(0.0, 3.0, age) * (1.0 - smoothstep(iB.y * 0.75, iB.y, age));
+            half_ = vec2(iB.z * 2.4) * step(0.01, vA);
+          }
+          vec4 v = modelViewMatrix * vec4(c, 1.0);
+          if (iA.w < 0.5) {
+            // (turned to the eye about the upright: the view's own up, kept upright in the world)
+            vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, side = normalize(cross(up, vec3(0.0, 0.0, 1.0)) + vec3(1e-4, 0.0, 0.0));
+            v.xyz += side * position.x * half_.x + up * position.y * half_.y;
+            // (drawn a little toward the eye, so the logs don't cut it)
+            v.xyz *= max(length(v.xyz) - 0.3, 0.05) / max(length(v.xyz), 1e-3);
+          } else v.xy += position.xy * half_;
+          vQ = position.xy;
+          gl_Position = projectionMatrix * v;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uNow;
+        uniform sampler2D uNoise;
+        varying vec2 vQ;
+        varying float vKind, vA, vSeed;
+        void main() {
+          if (vA <= 0.0) discard;
+          vec2 q = vQ;
+          if (vKind < 0.5) {
+            // flame: a tongue narrowing up, torn by noise rising through it; white-gold at its heart, red at its edges
+            float y = q.y * 0.5 + 0.5;
+            vec2 nq = vec2(q.x * 0.35 + vSeed * 7.0, y * 0.55 - uNow * 0.9);
+            float tn = texture2D(uNoise, nq).r, tn2 = texture2D(uNoise, nq * 2.1 + 0.3).g;
+            float x = q.x + (tn - 0.5) * 0.9 * y + (tn2 - 0.5) * 0.3;
+            float w = (1.0 - y) * (0.75 + 0.25 * y) * 0.95;
+            float d = 1.0 - smoothstep(w * 0.35, w, abs(x));
+            d *= smoothstep(0.0, 0.12, y) * (1.0 - smoothstep(0.55 + 0.35 * tn, 1.0, y));
+            d *= 0.55 + 0.9 * tn2;
+            if (d < 0.01) discard;
+            float heat = d * (1.0 - y * 0.7);
+            vec3 col = mix(vec3(1.2, 0.18, 0.02), vec3(3.2, 1.05, 0.2), smoothstep(0.1, 0.5, heat));
+            col = mix(col, vec3(7.0, 4.6, 1.8), smoothstep(0.55, 0.95, heat));
+            gl_FragColor = vec4(col * d * 1.6, 1.0);
+          } else {
+            // a paper lantern: warm, brightest low where its flame is, darker at its frame; a glow round it
+            // (a bag of paper: narrow at its open foot, its shoulders round, its ribs faintly dark; the flame low in it)
+            vec2 u = q * 2.3;
+            float w = 0.5 + 0.22 * smoothstep(-1.0, 0.5, u.y);
+            float body = pow(abs(u.x) / w, 3.0) + pow(abs(u.y - 0.05) / 0.95, 3.0);
+            float paper = 1.0 - smoothstep(0.75, 1.0, body);
+            float rib = 1.0 - 0.25 * (1.0 - smoothstep(0.0, 0.06, abs(abs(u.x / w) - 0.45))) - 0.4 * (1.0 - smoothstep(0.0, 0.08, abs(u.y + 0.86)));
+            float flame = exp(-dot(u - vec2(0.0, -0.62), u - vec2(0.0, -0.62)) * 9.0);
+            float glow = exp(-dot(q, q) * 6.0) * 0.3 + exp(-dot(q, q) * 26.0) * 0.35;
+            float flick = 0.85 + 0.15 * sin(uNow * 9.0 + vSeed * 60.0);
+            vec3 col = vec3(2.4, 0.95, 0.3) * paper * rib * mix(1.25, 0.55, u.y * 0.5 + 0.5) + vec3(6.5, 3.4, 1.1) * flame * paper + vec3(1.0, 0.42, 0.12) * glow;
+            gl_FragColor = vec4(col * vA * flick, 1.0);
+          }
+        }`,
+    }),
+  )
+  lights.frustumCulled = false
+  lights.renderOrder = 8
+
   const group = new THREE.Group()
-  group.add(flies, flyers, halos)
+  group.add(flies, flyers, halos, lights)
   return { group, uniforms }
 }

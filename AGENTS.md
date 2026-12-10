@@ -63,12 +63,14 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - `src/audio/sound.ts`: every sound, synthesized (no files). `src/ui/map.ts`: the map (M).
 - The Isles (`?isles`, `src/isles/`): `isles.ts` (the entry and its frame), `shape.ts` (the lie of the land, where
   everything stands, the colliders), `look.ts` (the light, the sky's colours, the shared lit GLSL), `land.ts`, `village.ts`,
-  `flora.ts`, `water.ts`, `sky.ts`, `life.ts`, `night.ts` (night: its colours, the moon, stars, galaxy and aurora).
+  `flora.ts`, `water.ts`, `sky.ts`, `life.ts` (halos, the fire's flames, sky lanterns), `night.ts` (the hour: dusk and
+  night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (the villagers), `rain.ts`.
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
-Scene into one half-float buffer (its depth a texture) → bloom → finish (ambient occlusion, sun lens flare, ACES tone
-mapping, grade, vignette, grain) → FXAA.
+Scene into one half-float buffer (its depth a texture) → bloom → finish (ambient occlusion, sun lens flare, light
+shafts (the Isles only: `uRays`, 18 taps toward the sun over the bright sky; skipped at 0), ACES tone mapping, grade,
+vignette, grain) → FXAA.
 
 - The ambient occlusion is worked out in the finish pass from the depth (one pass, 16 taps, within 150 m only, and
   mostly in the shade: where the sun falls directly it hardly shows; not under the dome, except in a house's rooms
@@ -338,10 +340,11 @@ of their own joined to it by rope bridges: the Market (east: stalls, a well, the
 windmill whose sails turn, a field of lavender) and the Lookout (south: a lighthouse whose lamp sweeps, with a stair
 inside up to its gallery). Two more are out on their own, to fly to: the Grove (north-east: a great tree in blossom,
 lanterns and a swing in it, standing stones with runes alight, glowing mushrooms) and the Observatory (south-west: a
-domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). `main.ts` loads it instead of the world and the game (both are
-dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
+domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). `main.ts` loads it instead of
+the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
-with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start.
+with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: E talks, boards the boat
+or looks through the telescope; Q fishes; N night, R rain, T lets time pass (also buttons); M sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
   walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map over the village and the hamlets
@@ -370,14 +373,34 @@ with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at th
 - The sky, the cloud sea and the puffs (`sky.ts`) are painted per pixel; puffs fade where the sea cuts them. The banks of
   cumulus on the horizon are a height field of billows baked at load (`bakeBanks()`, two rows, near and far) and lit
   in the sky's shader. Lanterns and lit windows get a soft halo each (`life.ts`, one instanced draw).
-- Night (`night.ts`) changes uniforms only: `atNight()` registers a uniform's night colour, and `setNight(k)` blends
-  them all over 3 s, turns the shared `SUN` toward the moon (so everything lit by the sun is moonlit, and its shadows
+- The hour (`night.ts`) changes uniforms only: `atNight()` registers a uniform's night colour (and its dusk one), and
+  `setNight(k, rain)` blends them day → dusk (k 0–0.45) → night, sets the sun's disc down and swings the shared `SUN`
+  round under the horizon to the moon (so everything lit by the sun is moonlit, and its shadows
   follow: `Shadows.aim()` re-aims the cascades), and the sky shows `nightSky()`: a galaxy baked into a cube at load
   (`bakeGalaxy()`: its band, dust lanes and nebulae), hashed stars that twinkle, a falling star now and then, the moon
   with its maria and halo, and an aurora in the north (curtains raymarched in 14 slices). The ringed planet hangs in
-  the sky by day too. The sky's reflection in the water is the same function.
-- At 1280×760 (ratio 1), day or night, outside or in a room: 50–62 draws, 3.3–4.9M triangles, 33 programs, no frame
-  over 17 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
+  the sky by day too. The sky's reflection in the water is the same function. N eases to day or night over 4 s; T runs
+  a 240 s day (day, sunset, night, dawn). In the console, `isles.hour(k)` jumps to an hour.
+- Rain (R: a 45 s shower): `setNight`'s `rain` greys every colour and dims the sun, `weather()` (`SKY_GLSL`) draws the
+  overcast over the sky and its reflection, drops ring the lake, and `rain.ts` is 6000 streaks in a 34 m box wrapped
+  round the eye (one draw, camera-relative, hidden indoors). A shower that clears by day leaves a double rainbow.
+- Twelve villagers (`folk.ts`, the town's `Person`s and light models): five keep a place (the fisher on the jetty, the
+  miller, the keeper, the stallholder, the fiddler), seven walk a graph built from the paths and bridges (BFS), stop to
+  talk and face you; E talks (a line over their head). At night all but the keeper go to the fire and stand round it,
+  some dancing. The fire (village.ts: stones, logs, seat logs; `life.ts`'s flame billboards; embers are a `Sparks`)
+  lights the ring through a lamp decal that flickers; sky lanterns rise from it and the village at night, and
+  fireworks (the town's `Fireworks`) go up over the lake's east side every few seconds when it's clear.
+- The Observatory can be walked into: a star-chart dome inside (`S.chart`), a desk, a globe, books, and the telescope
+  through the slit. E at its eyepiece looks through it (the camera leaves for the dome's top, the field narrows, a
+  `#scope` vignette): the ringed planet by day, and at night A/D swaps to the moon (the exposure stopped down).
+- Fishing: Q at the jetty's end or in the boat casts 5.5 m out; a bite pulls the float under and Q strikes within 1.3 s;
+  the koi (a `Kit` mesh in `S.koi`) flies to your hand and is let go. Now and then a koi leaps (hidden from `uFish`
+  while it's out of the water).
+- Sound (`sound.ts`'s Isles section, all synthesized, one `isles()` call a frame): wind by height, the lake lapping,
+  the falls, the fire's roar and crackle, rain, birds by day, crickets, an owl and frogs by night, footsteps by
+  surface, oars and splashes; the band (`radio(…, true)`) plays at the tent by day and the fire by night.
+- At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room: 57–80 draws,
+  3.6–5.1M triangles, 36 programs, no frame over 17 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
 
 ### Per-frame code
 

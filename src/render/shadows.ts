@@ -129,6 +129,8 @@ const _c = new THREE.Vector3()
 const _d = new THREE.Vector3()
 const _m = new THREE.Matrix4()
 
+const _aimM = new THREE.Matrix4(), _zero = new THREE.Vector3(), _x = new THREE.Vector3(1, 0, 0), _y = new THREE.Vector3(0, 1, 0)
+
 export class Shadows {
   private readonly cams: THREE.OrthographicCamera[]
   private readonly targets: THREE.WebGLRenderTarget[]
@@ -151,16 +153,6 @@ export class Shadows {
     })
     shadowUniforms.uShadow0.value = this.targets[0].depthTexture
     shadowUniforms.uShadow1.value = this.targets[1].depthTexture
-    shadowUniforms.uShadowSun.value.copy(sun)
-    // the cameras look down the sun, turned the same way always (so the texel grid is fixed in the world)
-    const o = new THREE.OrthographicCamera() // (a camera's lookAt turns its -z to the target)
-    o.up.set(0, 1, 0)
-    if (Math.abs(sun.y) > 0.95) o.up.set(1, 0, 0)
-    o.position.copy(sun)
-    o.lookAt(0, 0, 0)
-    this.q.copy(o.quaternion)
-    this.right.set(1, 0, 0).applyQuaternion(this.q)
-    this.up.set(0, 1, 0).applyQuaternion(this.q)
     this.cams = CASCADES.map((c, k) => {
       const cam = new THREE.OrthographicCamera(-c.half, c.half, c.half, -c.half, 0, 2 * c.reach)
       // (the renderer's depth is reversed: three would turn this camera's projection over on its first render; turned
@@ -168,9 +160,23 @@ export class Shadows {
       ;(cam as unknown as { _reversedDepth: boolean })._reversedDepth = true
       cam.updateProjectionMatrix()
       cam.layers.set(k ? CASTER_FAR : CASTER)
-      cam.quaternion.copy(this.q)
       return cam
     })
+    this.aim()
+  }
+
+  /** Turn the cascades to the sun as it is now (after it moves: the Isles' night swaps it for the moon). */
+  aim() {
+    const sun = this.sun
+    shadowUniforms.uShadowSun.value.copy(sun)
+    // the cameras look down the sun, turned the same way always (so the texel grid is fixed in the world)
+    // (as a camera's lookAt: its -z to the target)
+    _aimM.lookAt(sun, _zero, Math.abs(sun.y) > 0.95 ? _x : _y)
+    this.q.setFromRotationMatrix(_aimM)
+    this.right.set(1, 0, 0).applyQuaternion(this.q)
+    this.up.set(0, 1, 0).applyQuaternion(this.q)
+    for (const cam of this.cams) cam.quaternion.copy(this.q)
+    for (const m of this.made) m.ok = false
   }
 
   // The terrain casts too: a mesh on its geometry with a material that places vertices as the terrain's does.

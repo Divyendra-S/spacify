@@ -105,6 +105,29 @@ export const SKY_GLSL = /* glsl */ `
     c += uGlow * (pow(sd, 5.0) * 0.45 + pow(sd, 40.0) * 0.9) * (1.0 - 0.6 * t);
     return mix(c, uBelow, smoothstep(0.0, -0.2, y));
   }
+  // the weather over what's seen along d (after the night's sky): a shower's overcast, and the rainbow after it,
+  // 42 degrees round the point opposite the sun (red outside, violet in, the sky brighter inside it; a faint second
+  // bow at 51, its colours the other way)
+  uniform float uRain, uBow;
+  vec3 hue(float h) { return clamp(abs(fract(h + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
+  vec3 weather(vec3 c, vec3 d) {
+    if (uRain > 0.001) {
+      vec2 p = d.xz / (abs(d.y) + 0.15) * 0.9 + uNow * vec2(0.012, 0.005);
+      float n = nz(p * 0.08) * 0.65 + nz2(p * 0.23) * 0.35;
+      vec3 o = mix(uHaze * 0.85, uSkyCol * 1.15, smoothstep(0.0, 0.6, d.y)) * (0.7 + 0.5 * n);
+      c = mix(c, o, uRain * 0.985 * smoothstep(-0.3, 0.06, d.y));
+    }
+    if (uBow > 0.001 && d.y > -0.03) {
+      float a = acos(clamp(-dot(d, uSun), -1.0, 1.0)) * 57.29578;
+      float x = (a - 40.3) / 2.2, x2 = (a - 50.2) / 3.4;
+      float env = smoothstep(-0.2, 0.15, x) * (1.0 - smoothstep(0.85, 1.2, x));
+      float env2 = smoothstep(-0.2, 0.15, x2) * (1.0 - smoothstep(0.85, 1.2, x2));
+      vec3 bow = hue((1.0 - clamp(x, 0.0, 1.0)) * 0.75) * env + hue(clamp(x2, 0.0, 1.0) * 0.75) * env2 * 0.35;
+      float k = uBow * smoothstep(-0.03, 0.08, d.y) * ${(0.3 * K).toFixed(3)};
+      c = c * (1.0 + 0.1 * uBow * (1.0 - smoothstep(32.0, 40.0, a))) + bow * k;
+    }
+    return c;
+  }
 `
 
 // Light, as the dome's painter lights things: the sun wrapped soft and warm (through its shadows and the clouds'), the

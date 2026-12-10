@@ -15,44 +15,82 @@ export const PLANET = new THREE.Vector3(0.7, 0.26, -0.7).normalize()
 const DAY = SUN.clone()
 const lin = (hex: string, k = 1) => new THREE.Color(hex).multiplyScalar(k)
 
-const tweens: { c: THREE.Color; day: THREE.Color; night: THREE.Color }[] = []
-/** Give a colour uniform its night value; its day value is whatever it holds now. */
-export function atNight(u: { value: THREE.Color }, hex: string, k: number) {
-  tweens.push({ c: u.value, day: u.value.clone(), night: lin(hex, k) })
+const tweens: { c: THREE.Color; day: THREE.Color; dusk: THREE.Color; night: THREE.Color; light: boolean }[] = []
+/** Give a colour uniform its night value (and, if given, its value at sunset, on the way); its day value is whatever
+ * it holds now. */
+export function atNight(u: { value: THREE.Color }, hex: string, k: number, duskHex?: string, duskK = k) {
+  const night = lin(hex, k)
+  tweens.push({ c: u.value, day: u.value.clone(), dusk: duskHex ? lin(duskHex, duskK) : u.value.clone().lerp(night, 0.5), night, light: false })
 }
 
 export const nightUniforms = {
   uNight: { value: 0 },
+  uSunDisc: { value: 1 }, // the sun's disc, until it's set
   uGalaxy: { value: null as THREE.Texture | null },
   uMoon: { value: MOON },
   uPlanet: { value: PLANET },
+  uRain: { value: 0 }, // 0..1: a shower (rain.ts): the sky overcast, the light grey
+  uBow: { value: 0 }, // 0..1: the rainbow after it, opposite the sun
 }
 Object.assign(isleUniforms, nightUniforms)
 
 /** The night's colours for the light and the air every isle shader reads (after dusk()). */
 export function nightPalette(renderer: THREE.WebGLRenderer) {
   const u = airUniforms, s = isleUniforms
-  atNight(u.uSkyCol, '#4656a8', 0.14 * K)
-  atNight(u.uHaze, '#1a2250', 0.42 * K)
-  atNight(u.uHazeSun, '#2a3870', 0.5 * K)
-  atNight(u.uSunTint, '#a8c0ff', 0.17)
-  atNight(s.uBounce, '#28304a', 0.05 * K)
-  atNight(s.uZenith, '#070b26', 0.5 * K)
-  atNight(s.uMid, '#141c4c', 0.5 * K)
-  atNight(s.uHorizon, '#2c2c62', 0.55 * K)
-  atNight(s.uHorizonSun, '#3a4a86', 0.6 * K)
-  atNight(s.uGlow, '#9ab0ec', 0.32 * K)
-  atNight(s.uBelow, '#10163a', 0.4 * K)
+  atNight(u.uSkyCol, '#4656a8', 0.14 * K, '#7a64c0', 0.3 * K)
+  atNight(u.uHaze, '#1a2250', 0.42 * K, '#d08898', 0.62 * K)
+  atNight(u.uHazeSun, '#2a3870', 0.5 * K, '#ff8c50', 0.92 * K)
+  atNight(u.uSunTint, '#a8c0ff', 0.17, '#ff8638', 0.8)
+  tweens[tweens.length - 1].light = true
+  atNight(s.uBounce, '#28304a', 0.05 * K, '#a06848', 0.16 * K)
+  atNight(s.uZenith, '#070b26', 0.5 * K, '#36388e', 0.46 * K)
+  atNight(s.uMid, '#141c4c', 0.5 * K, '#8a58b2', 0.62 * K)
+  atNight(s.uHorizon, '#2c2c62', 0.55 * K, '#f2868c', 0.86 * K)
+  atNight(s.uHorizonSun, '#3a4a86', 0.6 * K, '#ff7a38', 1.3 * K)
+  atNight(s.uGlow, '#9ab0ec', 0.32 * K, '#ff7028', 2.0 * K)
+  atNight(s.uBelow, '#10163a', 0.4 * K, '#8a68a8', 0.55 * K)
   nightUniforms.uGalaxy.value = bakeGalaxy(renderer)
 }
 
-/** k: 0 day, 1 night. Returns whether the light moved (the shadows must be turned to it). */
-export function setNight(k: number) {
-  nightUniforms.uNight.value = k
-  for (const t of tweens) t.c.copy(t.day).lerp(t.night, k)
-  // the one light turns from the sun to the moon (its colour, dimming, is one of the tweens)
-  SUN.copy(DAY).lerp(MOON, k).normalize()
+// The way the light goes from day to night: the sun sinks in the west to under the horizon (the sky's glow stays
+// where it went down), passes under the isles, and comes up as the moon in the east.
+const E0 = Math.asin(DAY.y), A0 = Math.atan2(DAY.z, DAY.x), E1 = Math.asin(MOON.y)
+let A1 = Math.atan2(MOON.z, MOON.x)
+while (A1 > A0) A1 -= Math.PI * 2 // (the short way round: through the south)
+if (A0 - A1 > Math.PI) A1 += Math.PI * 2
+const LOW = -0.12
+const ss = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+const _grey = new THREE.Color()
+
+/** k: 0 day, 0.45 sunset, 1 night; rain: 0..1, a shower's grey. Sets every registered colour and the light. */
+export function setNight(k: number, rain = 0) {
+  nightUniforms.uNight.value = ss(0.45, 0.85, k)
+  nightUniforms.uSunDisc.value = 1 - ss(0.44, 0.5, k)
+  nightUniforms.uRain.value = rain
+  const toDusk = k < 0.45, t = toDusk ? ss(0, 0.45, k) : ss(0.45, 1, k)
+  // where the light is: the sun going down, under, and the moon coming up
+  let e: number, a: number
+  if (k < 0.5) (e = E0 + (LOW - E0) * (k / 0.5)), (a = A0)
+  else if (k < 0.7) (e = LOW), (a = A0 + (A1 - A0) * ss(0.5, 0.7, k))
+  else (e = LOW + (E1 - LOW) * ss(0.7, 1, k)), (a = A1)
+  SUN.set(Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a))
   baseLight.uSun.value.copy(SUN)
+  // (no direct light while it's under; the glow dimmed as it passes under the isles)
+  const light = ss(-0.1, 0.08, e), under = ss(0.5, 0.56, k) * (1 - ss(0.64, 0.7, k))
+  for (const tw of tweens) {
+    if (toDusk) tw.c.copy(tw.day).lerp(tw.dusk, t)
+    else tw.c.copy(tw.dusk).lerp(tw.night, t)
+    if (tw.light) tw.c.multiplyScalar(light * (1 - 0.72 * rain))
+    if (tw.c === isleUniforms.uGlow.value) tw.c.multiplyScalar(1 - 0.75 * under)
+    if (rain > 0) {
+      // (rain: greyer, darker)
+      const l = tw.c.r * 0.3 + tw.c.g * 0.59 + tw.c.b * 0.11
+      tw.c.lerp(_grey.setRGB(l * 0.92, l * 0.96, l * 1.06), 0.65 * rain).multiplyScalar(1 - 0.28 * rain)
+    }
+  }
 }
 
 // The Milky Way: a band of light along a great circle, warm and broad toward its core (low in the west-south-west),
@@ -92,7 +130,7 @@ function bakeGalaxy(renderer: THREE.WebGLRenderer) {
 
 // What only shows at night (and the planet, faint, by day), over the sky's colour c looking along d. Needs LIT_GLSL.
 export const NIGHT_GLSL = /* glsl */ `
-  uniform float uNight;
+  uniform float uNight, uSunDisc;
   uniform samplerCube uGalaxy;
   uniform vec3 uMoon, uPlanet;
   float nh(vec3 p) { p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
@@ -186,9 +224,14 @@ export const NIGHT_GLSL = /* glsl */ `
       vec3 n = vec3(q, sqrt(max(1.0 - r2, 0.0)));
       float lit = smoothstep(-0.08, 0.25, dot(n, normalize(vec3(-0.75, 0.3, 0.6))));
       vec2 mu = q * 0.5 + 0.5;
-      float sea = smoothstep(0.5, 0.68, nz(mu * 0.3 + 0.13) * 0.7 + nz2(mu * 0.5 + 0.4) * 0.3);
-      float cr = cells(mu * 0.9 + 0.3);
-      vec3 alb = mix(vec3(1.0, 0.97, 0.92), vec3(0.6, 0.63, 0.72), sea * 0.75) * (0.82 + 0.18 * smoothstep(0.08, 0.35, cr));
+      // (its seas, dark and smooth; craters at two sizes, each a dark floor in a bright rim; rays from a young one)
+      float sea = smoothstep(0.47, 0.62, nz(mu * 0.22 + 0.13) * 0.55 + nz2(mu * 0.47 + 0.4) * 0.3 + nz(mu * 1.3 + 0.7) * 0.15);
+      float cr = cells(mu * 0.9 + 0.3), cr2 = cells(mu * 2.6 + 0.71);
+      float crater = (0.8 + 0.2 * smoothstep(0.06, 0.3, cr)) * (1.0 + 0.18 * smoothstep(0.26, 0.32, cr) * (1.0 - smoothstep(0.32, 0.42, cr)));
+      crater *= (0.88 + 0.12 * smoothstep(0.05, 0.25, cr2)) * (1.0 + 0.1 * smoothstep(0.22, 0.28, cr2) * (1.0 - smoothstep(0.28, 0.36, cr2)));
+      vec2 ty = q - vec2(-0.35, -0.45);
+      float rays = smoothstep(0.75, 1.0, nz2(vec2(atan(ty.y, ty.x) * 3.0, 0.31))) * exp(-length(ty) * 2.2) * 0.35;
+      vec3 alb = mix(vec3(1.0, 0.97, 0.92), vec3(0.52, 0.55, 0.64), sea * 0.8) * mix(crater, 1.0, sea * 0.6) + rays;
       mcol = alb * (lit * 3.2 + 0.12) * (0.75 + 0.25 * n.z) * (1.0 - smoothstep(0.96, 1.0, r2));
       add = add * smoothstep(0.9, 1.0, r2); // (no stars in front of it)
     }

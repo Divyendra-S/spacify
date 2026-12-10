@@ -112,6 +112,15 @@ export function buildWater(map: THREE.Texture) {
           slope = mix(slope, vec2(hx - h0, hz - h0) / e * 0.9, inStream);
           float ringFoam;
           slope += rings(xz, ringFoam);
+          // rain: drops landing, a ring from each (a drop in each cell of a 0.5 m grid, each at its own moment)
+          if (uRain > 0.01) {
+            vec2 cell = floor(xz * 2.0);
+            float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+            float t = fract(uNow * (0.9 + 0.5 * h) + h * 7.0);
+            vec2 o = (cell + 0.3 + 0.4 * vec2(h, fract(h * 13.7))) * 0.5, dv = xz - o;
+            float r = length(dv), front = t * 0.24;
+            slope += dv / max(r, 1e-3) * cos((r - front) * 70.0) * exp(-pow((r - front) * 22.0, 2.0)) * (1.0 - t) * 0.5 * uRain * step(h, uRain);
+          }
           slope *= 1.0 - 0.6 * smoothstep(20.0, 90.0, dist);
           vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
           float cosV = max(dot(N, V), 0.0);
@@ -161,7 +170,7 @@ export function buildWater(map: THREE.Texture) {
           vec3 R = reflect(-V, N);
           R.y = abs(R.y) + 0.02;
           R = normalize(R);
-          vec3 refl = nightSky(R, skyAt(R));
+          vec3 refl = weather(nightSky(R, skyAt(R)), R);
           vec4 rc = uReflMat * vec4(vPos, 1.0);
           vec2 ruv = rc.xy / rc.w * 0.5 + 0.5 + vec2(slope.x, slope.y) * 0.03 / (1.0 + dist * 0.03);
           vec4 mr = texture2D(uRefl, clamp(ruv, 0.001, 0.999));
@@ -400,6 +409,7 @@ export function buildWater(map: THREE.Texture) {
     return { x: POND.x + Math.cos(a) * d, z: POND.z + Math.sin(a) * d, h: fr() * 6.28, v: 0.4, tx: 0, tz: 0, t: 0, size: 0.75 + fr() * 0.45 + (i === 0 ? 0.35 : 0) }
   })
   let riseT = 3
+  const hidden = new Uint8Array(FISH) // (one out of the water: isles.ts draws it)
   const swim = (dt: number, now: number, you: THREE.Vector3) => {
     for (let i = 0; i < FISH; i++) {
       const f = fish[i]
@@ -420,7 +430,7 @@ export function buildWater(map: THREE.Texture) {
       // (kept off the shallows)
       const ox = f.x - POND.x, oz = f.z - POND.z, od = Math.hypot(ox, oz), lim = POND.r - 1.6
       if (od > lim) (f.x = POND.x + (ox / od) * lim), (f.z = POND.z + (oz / od) * lim)
-      uniforms.uFish.value[i].set(f.x, f.z, f.h, f.size)
+      uniforms.uFish.value[i].set(f.x, f.z, f.h, hidden[i] ? 0 : f.size)
     }
     if ((riseT -= dt) < 0) {
       const f = fish[Math.floor(fr() * FISH)]
@@ -428,5 +438,5 @@ export function buildWater(map: THREE.Texture) {
       riseT = 2.5 + fr() * 5
     }
   }
-  return { pond, falls, reflect, ripple, swim, depthAt, level: W }
+  return { pond, falls, reflect, ripple, swim, depthAt, level: W, fish, hidden }
 }

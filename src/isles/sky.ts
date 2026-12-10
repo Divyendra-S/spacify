@@ -124,7 +124,7 @@ export function buildSky(beacon: THREE.Vector3) {
           vec3 col = nightSky(d, skyAt(d));
           float sd = dot(d, uSun);
           // the sun, and its glare (by night the light is the moon's, and night.ts draws it)
-          col += uSunTint * (smoothstep(0.99955, 0.9998, sd) * 70.0 + pow(max(sd, 0.0), 900.0) * 6.0) * (1.0 - uNight);
+          col += uSunTint * (smoothstep(0.99955, 0.9998, sd) * 70.0 + pow(max(sd, 0.0), 900.0) * 6.0) * uSunDisc * (1.0 - uRain);
           // high cloud: streaks drifting, pink where the sun's behind them
           if (d.y > 0.0) {
             vec2 p = d.xz / (d.y + 0.12) * 1.4 + uNow * vec2(0.004, 0.002);
@@ -142,7 +142,7 @@ export function buildSky(beacon: THREE.Vector3) {
             col = bank(col, d, vec2(0.0, 1.0), 1.0);
             col = bank(col, d, vec2(1.0, 0.0), 0.0);
           }
-          gl_FragColor = vec4(col, 1.0);
+          gl_FragColor = vec4(weather(col, d), 1.0);
         }`,
     }),
   )

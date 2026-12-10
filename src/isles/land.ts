@@ -7,7 +7,7 @@ import { FAR, MAPPED, MAP, farTop, rimAt, topOf, type Isle } from './shape'
 // that's built on them. Parts are put together in a Kit and merged, one mesh per material; one program paints every
 // surface by its type (`S`), in the shader, with no textures but the baked noise and the main isle's map.
 
-export const S = { top: 0, wild: 1, rock: 2, plaster: 3, stone: 4, wood: 5, moss: 6, glow: 7, cloth: 8, banner: 9, flag: 10, bark: 11, iron: 12, window: 13, thatch: 14, pad: 15, awning: 16, floor: 17, rug: 18, paint: 19, pane: 20, crystal: 21 }
+export const S = { top: 0, wild: 1, rock: 2, plaster: 3, stone: 4, wood: 5, moss: 6, glow: 7, cloth: 8, banner: 9, flag: 10, bark: 11, iron: 12, window: 13, thatch: 14, pad: 15, awning: 16, floor: 17, rug: 18, paint: 19, pane: 20, crystal: 21, koi: 22, chart: 23 }
 /** Add to a surface type for a part indoors: lit by the room (its lamps, a little daylight), not the sky. */
 export const IN = 32
 
@@ -200,6 +200,30 @@ const FRAG = /* glsl */ `
       float rim = pow(1.0 - abs(dot(n, V)), 2.0);
       alb = vCol * 0.35;
       emit = vCol * (0.45 + 1.6 * rim) * mix(1.0, 1.8, uNight) + vec3(1.0) * pow(max(dot(reflect(-V, n), uSun), 0.0), 40.0) * 2.0;
+      ao = 1.0;
+    } else if (s == ${S.koi}) {
+      // a koi out of the water: orange and white in patches, wet and glossy
+      float pat = nz(vUv * vec2(0.9, 0.5) + vCol.r);
+      alb = mix(vec3(1.0, 0.4, 0.08), vec3(0.96, 0.94, 0.9), smoothstep(0.5, 0.56, pat));
+      vec3 V = -normalize(vPos);
+      emit = vec3(1.0) * pow(max(dot(reflect(-V, n), uSun), 0.0), 24.0) * 1.5 * uSunTint;
+      ao = 1.0;
+    } else if (s == ${S.chart}) {
+      // a chart of the sky (the observatory's dome inside, a map on a desk): deep blue, a grid of brass lines, its
+      // stars in gold and a band of the galaxy; they glow a little at night
+      vec3 dd = -n;
+      if (abs(n.y) > 0.98 && vCol.b > 0.25) dd = normalize(vec3(vUv.x - 0.5, 0.35, vUv.y - 0.5)); // (the desk's: flat)
+      float la = asin(clamp(dd.y, -1.0, 1.0)), lo = atan(dd.z, dd.x);
+      vec2 g = vec2(lo * 1.909859, la * 3.819719);
+      vec2 w = max(fwidth(g), vec2(1e-4)), e = 0.5 - abs(fract(g) - 0.5);
+      float line = max(1.0 - smoothstep(0.0, w.x * 1.3, e.x), 1.0 - smoothstep(0.0, w.y * 1.3, e.y));
+      vec3 q = dd * 26.0, cell = floor(q);
+      float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      vec3 sp = cell + 0.5 + 0.35 * (vec3(fract(h * 7.1), fract(h * 13.3), fract(h * 3.7)) - 0.5);
+      float star = h > 0.7 ? exp(-dot(q - sp, q - sp) * (h > 0.97 ? 40.0 : 160.0)) * (h > 0.97 ? 1.6 : 1.0) : 0.0;
+      float band = exp(-pow(dot(dd, normalize(vec3(0.35, 0.3, 0.88))) / 0.18, 2.0)) * (0.5 + 0.5 * nz(vec2(lo, la) * 0.4));
+      alb = vCol + vec3(0.09, 0.08, 0.16) * band + vec3(0.55, 0.42, 0.2) * line * 0.6;
+      emit = vec3(1.0, 0.82, 0.45) * star * (0.8 + 2.2 * uNight) + vec3(0.25, 0.22, 0.5) * band * 0.15 * (0.3 + uNight);
       ao = 1.0;
     } else if (s == ${S.thatch}) {
       alb = vCol * (0.8 + 0.35 * nz2(vec2(vW.x + vW.z, vW.y * 4.0) * 0.5));

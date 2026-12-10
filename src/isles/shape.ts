@@ -134,6 +134,8 @@ export const LIGHTHOUSE = { x: LOOKOUT.x - 5, z: LOOKOUT.z + 6, r: 2.3, h: 13 }
 export const BIGTREE = { x: GROVE.x + 1, z: GROVE.z - 1, r: 2.3 }
 export const SCOPE = { x: STARS.x + 4, z: STARS.z - 3, r: 4.2 } // the observatory's drum
 export const ORRERY = { x: STARS.x - 8, z: STARS.z + 8 } // the armillary sphere, on its plinth
+// the fire, between the square and the lake: logs round it to sit on; at night the village comes down to it
+export const FIRE = { x: 13, z: 22, r: 3.6 }
 const HILLS = [
   { x: 16, z: -32, r: 34, h: 11 },
   { x: -36, z: -18, r: 26, h: 7 },
@@ -181,6 +183,7 @@ flat(LIGHTHOUSE.x, LIGHTHOUSE.z, LIGHTHOUSE.r + 3, 3)
 flat(BIGTREE.x, BIGTREE.z, 6, 4)
 flat(SCOPE.x, SCOPE.z, SCOPE.r + 3, 3)
 flat(ORRERY.x, ORRERY.z, 4.5, 3)
+flat(FIRE.x, FIRE.z, FIRE.r + 1.5, 2.5)
 for (const h of HOUSES) {
   h.y = rawAt(h.x, h.z)
   // (the yard runs out in front of the door; behind, the house is dug into whatever's there, but its floor is level)
@@ -255,6 +258,7 @@ export const PATHS: [number, number][][] = [
   [[0, -4], [0, -12], [1, -20]],
   [[-5, -3], [-14, -11]],
   [[6, 6], [13, 11], [JETTY.x - JETTY.dx * 0.6, JETTY.z - JETTY.dz * 0.6]],
+  [[13, 11], [FIRE.x, FIRE.z - FIRE.r - 0.8]],
   // to the bridges: east to the market, north-west to the mill, south to the lookout
   [[BRIDGES[0].ax, BRIDGES[0].az], [42, -10], [32, -7], [22, -6], [12, -3], [7, 0]],
   [[BRIDGES[1].ax, BRIDGES[1].az], [-34, -17], [-24, -12], [-14, -11]],
@@ -386,8 +390,11 @@ export function bakeMap() {
         flower = Math.max(flower, (1 - smooth(0.4, 1.2, Math.abs(dh - h.r - 1.0))) * (0.6 + 0.4 * noise(x * 0.7, z * 0.7)))
       }
       // the mill's and the lighthouse's feet, bare; the field, earth between its rows (its lavender is flora.ts's)
-      house = Math.max(house, 1 - smooth(WINDMILL.r + 0.2, WINDMILL.r + 0.6, Math.hypot(x - WINDMILL.x, z - WINDMILL.z)), 1 - smooth(LIGHTHOUSE.r + 0.2, LIGHTHOUSE.r + 0.6, Math.hypot(x - LIGHTHOUSE.x, z - LIGHTHOUSE.z)))
+      house = Math.max(house, 1 - smooth(WINDMILL.r + 0.2, WINDMILL.r + 0.6, Math.hypot(x - WINDMILL.x, z - WINDMILL.z)), 1 - smooth(LIGHTHOUSE.r + 0.2, LIGHTHOUSE.r + 0.6, Math.hypot(x - LIGHTHOUSE.x, z - LIGHTHOUSE.z)), 1 - smooth(SCOPE.r + 0.1, SCOPE.r + 0.5, Math.hypot(x - SCOPE.x, z - SCOPE.z)))
       if (inField(x, z)) (path = Math.max(path, 0.55)), (flower = 0)
+      // (round the fire: trodden, and bare earth in its pit)
+      const df = Math.hypot(x - FIRE.x, z - FIRE.z)
+      if (df < FIRE.r + 2) (path = Math.max(path, (1 - smooth(FIRE.r - 0.5, FIRE.r + 1.6, df)) * 0.75)), (house = Math.max(house, 1 - smooth(1.3, 1.7, df)))
       flower = Math.max(flower, (1 - smooth(0.3, 1.4, Math.abs(pd - 2.2))) * smooth(0.35, 0.6, noise(x * 0.35 + 9, z * 0.35)))
       let wet = 0
       if (isle.main) {

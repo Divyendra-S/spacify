@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { Level, Ring } from '../people/walker'
 import { IN, Kit, S } from './land'
 import { PLANET } from './night'
-import { BIGTREE, BRIDGES, FAR, FIELD, HOUSES, JETTY, ORRERY, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, rng, type House } from './shape'
+import { BIGTREE, BRIDGES, FAR, FIELD, FIRE, HOUSES, JETTY, ORRERY, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, rng, type House } from './shape'
 
 // The village on the main isle (AGENTS.md "The Isles"): round houses of cream plaster, dug into the hillsides, under
 // domes of turf with a lip of moss, their doors arched in stone and their round windows lamplit; stepping stones
@@ -878,6 +878,39 @@ export function buildVillage() {
     boat.add(box, M(1.38, 0.5, 0, 0, 0.12, 0.16, 0.12), S.glow, [LANTERN.r * 8, LANTERN.g * 8, LANTERN.b * 8])
   }
 
+  // ---- the fire, between the square and the lake: a ring of stones round a pit of embers, logs stacked in a cone in it
+  // (its flames and sparks are life.ts's and isles.ts's), logs round it to sit on
+  const fireAt = new THREE.Vector3()
+  {
+    const fy = groundY(FIRE.x, 0, FIRE.z)
+    fireAt.set(FIRE.x, fy + 0.25, FIRE.z)
+    for (let k = 0; k < 13; k++) {
+      const a = (k / 13) * Math.PI * 2 + rnd() * 0.1
+      kit.add(block, M(FIRE.x + Math.cos(a) * 1.05, fy + 0.08, FIRE.z + Math.sin(a) * 1.05, -a, 0.34 + rnd() * 0.1, 0.26 + rnd() * 0.08, 0.42), S.stone, STONE2)
+    }
+    kit.add(new THREE.CircleGeometry(0.92, 20).rotateX(-Math.PI / 2), M(FIRE.x, fy + 0.04, FIRE.z), S.glow, [2.2, 0.7, 0.16])
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2 + 0.3
+      kit.add(new THREE.CylinderGeometry(0.06, 0.085, 1.15, 7), M(FIRE.x + Math.cos(a) * 0.32, fy + 0.42, FIRE.z + Math.sin(a) * 0.32, -a, 1, 1, 1, 0, 0.5), S.bark, [0.3, 0.2, 0.13])
+    }
+    glows.push({ p: fireAt.clone().setY(fy + 0.9), color: new THREE.Color(1.0, 0.5, 0.18), size: 3.2 })
+    discs.push({ x: FIRE.x, z: FIRE.z, r: 1.25, y0: fy - 1, y1: fy + 1.2 })
+    // (seats: four logs, clear of the way in from the north)
+    for (let k = 0; k < 4; k++) {
+      const a = -Math.PI / 2 + 0.95 + k * 1.45, r = 2.45, x = FIRE.x + Math.cos(a) * r, z = FIRE.z + Math.sin(a) * r, y = groundY(x, 0, z)
+      kit.add(new THREE.CylinderGeometry(0.22, 0.24, 1.7, 10), M(x, y + 0.2, z, -a - Math.PI / 2, 1, 1, 1, 0, Math.PI / 2), S.bark, [0.42, 0.3, 0.2])
+      for (const e of [-0.55, 0, 0.55]) discs.push({ x: x - Math.sin(a) * e, z: z + Math.cos(a) * e, r: 0.3, y0: y - 1, y1: y + 0.42 })
+    }
+  }
+  // a koi out of the water: one, its own mesh, shown when one leaps or is caught (isles.ts)
+  const koi = new Kit()
+  {
+    koi.add(new THREE.SphereGeometry(1, 18, 10), M(0, 0, 0, 0, 0.3, 0.085, 0.075), S.koi, [0.3, 0, 0])
+    koi.add(new THREE.ConeGeometry(0.11, 0.2, 4).rotateZ(Math.PI / 2), M(-0.36, 0, 0, 0, 1, 1, 0.18), S.koi, [0.9, 0, 0])
+    koi.add(new THREE.ConeGeometry(0.06, 0.16, 3).rotateZ(-0.3), M(0.02, 0.08, 0, 0, 1, 1, 0.12), S.koi, [0.6, 0, 0])
+    for (const sd of [-1, 1]) koi.add(new THREE.ConeGeometry(0.04, 0.1, 3), M(0.1, -0.04, sd * 0.07, 0, 1, 1, 0.3, 0.6 * sd, 2.4), S.koi, [0.5, 0, 0])
+  }
+
   // ---- the Grove: the great tree (its leaves and blossoms are flora's: `crown`), lanterns hung in it, a swing from a
   // bough; round it a ring of standing stones, each with a rune alight; mushrooms that glow among its roots
   const RUNE = new THREE.Color(0.35, 0.95, 1.0)
@@ -941,30 +974,95 @@ export function buildVillage() {
 
   // ---- the Observatory: a stone drum, its dome copper gone green with a slit, the telescope out through it; an
   // armillary sphere on a plinth (its rings their own meshes: isles.ts turns them); benches to lie back on; crystals
-  const orrery = [new Kit(), new Kit(), new Kit()], orreryAt = new THREE.Vector3()
+  const orrery = [new Kit(), new Kit(), new Kit()], orreryAt = new THREE.Vector3(), scopeEye = new THREE.Vector3()
   {
     const { x: ox, z: oz, r: orr } = SCOPE, oy = groundY(ox, 0, oz), BRASS: [number, number, number] = [0.85, 0.64, 0.3]
-    kit.add(new THREE.CylinderGeometry(orr, orr + 0.15, 4.3, 44, 2, true), M(ox, oy + 2.0, oz), S.stone, STONE)
+    // (its frame: the door at local +x, toward the sphere)
+    const door = Math.atan2(ORRERY.z - oz, ORRERY.x - ox), base = M(ox, oy, oz, -door)
+    const L = (m: THREE.Matrix4) => base.clone().multiply(m)
+    const dw = 1.2, dh = 2.2, gap = Math.asin((dw / 2 + 0.02) / orr), gin = Math.asin((dw / 2 + 0.02) / (orr - 0.15))
+    // the drum, its doorway open; inside, plaster; the lip; the dome, copper gone green, a slit in it to the planet
+    kit.add(new THREE.CylinderGeometry(orr, orr + 0.15, 4.3, 44, 2, true, Math.PI / 2 + gap, Math.PI * 2 - 2 * gap), L(M(0, 2.0, 0)), S.stone, STONE)
+    kit.add(new THREE.CylinderGeometry(orr, orr + 0.05, 4.15 - dh, 6, 1, true, Math.PI / 2 - gap, 2 * gap), L(M(0, (4.15 + dh) / 2, 0)), S.stone, STONE)
+    const inner = (g: THREE.BufferGeometry, m: THREE.Matrix4, surf = S.plaster + IN, col: [number, number, number] = [0.86, 0.8, 0.7]) => kit.add(inward(g), L(m), surf, col)
+    inner(new THREE.CylinderGeometry(orr - 0.15, orr - 0.15, 4.3, 44, 2, true, Math.PI / 2 + gin, Math.PI * 2 - 2 * gin), M(0, 2.0, 0))
+    inner(new THREE.CylinderGeometry(orr - 0.15, orr - 0.15, 4.15 - dh, 6, 1, true, Math.PI / 2 - gin, 2 * gin), M(0, (4.15 + dh) / 2, 0))
+    for (const sd of [-1, 1]) kit.add(box, L(M(orr - 0.07, dh / 2, sd * (dw / 2 + 0.03), 0, 0.16, dh, 0.04)), S.stone, STONE)
     kit.add(new THREE.TorusGeometry(orr + 0.06, 0.2, 6, 44), M(ox, oy + 4.15, oz, 0, 1, 1, 1, Math.PI / 2), S.stone, STONE2)
     kit.add(new THREE.SphereGeometry(orr + 0.05, 44, 14, 0, Math.PI * 2, 0, Math.PI / 2), M(ox, oy + 4.15, oz), S.plaster, [0.38, 0.62, 0.55])
+    // (inside the dome: a chart of the sky, its stars in gold; the floor, boards; a rug)
+    inner(new THREE.SphereGeometry(orr - 0.12, 40, 12, 0, Math.PI * 2, 0, Math.PI / 2), M(0, 4.1, 0), S.chart + IN, [0.05, 0.07, 0.18])
+    kit.add(new THREE.CylinderGeometry(orr - 0.12, orr - 0.12, 0.08, 40), L(M(0, 0.04, 0)), S.floor + IN, [0.5, 0.33, 0.22])
+    kit.add(new THREE.CircleGeometry(1.6, 32).rotateX(-Math.PI / 2), L(M(-0.6, 0.09, 0.4)), S.rug + IN, [0.25, 0.3, 0.6])
     const sa = Math.atan2(PLANET.z, PLANET.x) // (the slit, and the telescope, turned to the planet)
     for (let k = 0; k < 9; k++) {
       const e = (k / 9) * (Math.PI / 2), rr = orr + 0.08
       kit.add(box, M(ox + Math.cos(sa) * Math.cos(e) * rr, oy + 4.15 + Math.sin(e) * rr, oz + Math.sin(sa) * Math.cos(e) * rr, -sa, 0.05, 0.75, 0.9, 0, e - Math.PI / 2), S.iron)
     }
-    const td = V(Math.cos(sa) * Math.cos(0.6), Math.sin(0.6), Math.sin(sa) * Math.cos(0.6)), tc = V(ox, oy + 4.3, oz).addScaledVector(td, orr * 0.75)
+    // the telescope: on a pier in the middle, its tube up through the slit; the eyepiece at the low end, a step to it
+    const pivot = V(ox, oy + 2.6, oz), te = 0.75, td = V(Math.cos(sa) * Math.cos(te), Math.sin(te), Math.sin(sa) * Math.cos(te))
     const tq = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), td)
-    kit.add(new THREE.CylinderGeometry(0.42, 0.32, 5.5, 16), new THREE.Matrix4().compose(tc, tq, V(1, 1, 1)), S.plaster, BRASS)
-    kit.add(new THREE.TorusGeometry(0.44, 0.07, 6, 16), new THREE.Matrix4().compose(tc.clone().addScaledVector(td, 2.75), tq.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2)), V(1, 1, 1)), S.plaster, BRASS)
-    const door = Math.atan2(ORRERY.z - oz, ORRERY.x - ox)
-    kit.add(new THREE.ExtrudeGeometry(arch(1.2, 2.2, new THREE.Shape()), { depth: 0.1, bevelEnabled: false, curveSegments: 8 }), M(ox + Math.cos(door) * (orr + 0.05), oy, oz + Math.sin(door) * (orr + 0.05), Math.PI / 2 - door), S.wood, DOOR)
+    kit.add(new THREE.CylinderGeometry(0.22, 0.34, 2.5, 12), M(ox, oy + 1.25, oz), S.stone, STONE2)
+    kit.add(new THREE.SphereGeometry(0.3, 14, 10), M(pivot.x, pivot.y, pivot.z), S.plaster, BRASS)
+    const tc = pivot.clone().addScaledVector(td, 2.15)
+    kit.add(new THREE.CylinderGeometry(0.42, 0.3, 6.1, 18), new THREE.Matrix4().compose(tc, tq, V(1, 1, 1)), S.plaster, BRASS)
+    for (const f of [-2.9, -1.2, 1.4, 3.0]) kit.add(new THREE.TorusGeometry(0.36 + f * 0.012, 0.05, 6, 18), new THREE.Matrix4().compose(tc.clone().addScaledVector(td, f), tq.clone().multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), Math.PI / 2)), V(1, 1, 1)), S.plaster, [0.5, 0.36, 0.16])
+    const eye = pivot.clone().addScaledVector(td, -0.95)
+    kit.add(new THREE.CylinderGeometry(0.06, 0.08, 0.35, 10), M(eye.x - Math.cos(sa) * 0.1, eye.y - 0.12, eye.z - Math.sin(sa) * 0.1, 0, 1, 1, 1, 0, 0), S.iron)
+    scopeEye.set(eye.x - Math.cos(sa) * 0.45, oy, eye.z - Math.sin(sa) * 0.45)
+    kit.add(block, M(scopeEye.x, oy + 0.12, scopeEye.z, -sa, 0.7, 0.22, 0.9), S.wood, WOOD)
+    discs.push({ x: ox, z: oz, r: 0.36, y0: oy - 1, y1: oy + 3 })
+    // a desk under the windows, charts on it, a lamp; a globe of the planet; a shelf of books; a stool
+    const at = (a: number, r: number) => [ox + Math.cos(door + a) * r, oz + Math.sin(door + a) * r] as const
+    {
+      const [x, z] = at(Math.PI * 0.75, orr - 0.75), ry = -(door + Math.PI * 0.75)
+      kit.add(box, M(x, oy + 0.78, z, ry, 0.75, 0.06, 1.6), S.wood + IN, WOOD)
+      for (const [a, b] of [[-0.3, -0.7], [-0.3, 0.7], [0.3, -0.7], [0.3, 0.7]]) kit.add(box, M(x + Math.cos(-ry) * a - Math.sin(-ry) * b, oy + 0.39, z + Math.sin(-ry) * a + Math.cos(-ry) * b, ry, 0.06, 0.78, 0.06), S.wood + IN, WOOD)
+      kit.add(new THREE.PlaneGeometry(0.5, 0.7).rotateX(-Math.PI / 2), M(x, oy + 0.815, z, ry + 0.2), S.chart + IN, [0.12, 0.14, 0.3])
+      kit.add(new THREE.PlaneGeometry(0.45, 0.6).rotateX(-Math.PI / 2), M(x - Math.cos(-ry) * 0.05, oy + 0.82, z - Math.sin(-ry) * 0.05 + 0.4, ry - 0.3), S.cloth + IN, [0.9, 0.84, 0.68])
+      kit.add(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), M(x, oy + 1.03, z - 0.55, ry), S.iron)
+      kit.add(new THREE.SphereGeometry(0.1, 10, 8), M(x, oy + 1.28, z - 0.55, ry), S.glow, [8, 5.5, 2.8])
+      lamp(V(x, oy + 1.4, z - 0.55), new THREE.Color(1.0, 0.72, 0.42), 1.4, 6, 0.5)
+      discs.push({ x, z, r: 0.75, y0: oy - 1, y1: oy + 0.85 })
+      const [sx, sz] = at(Math.PI * 0.75, orr - 1.65)
+      kit.add(new THREE.CylinderGeometry(0.22, 0.2, 0.05, 14), M(sx, oy + 0.5, sz), S.wood + IN, WOOD)
+      kit.add(new THREE.CylinderGeometry(0.03, 0.04, 0.5, 6), M(sx, oy + 0.25, sz), S.wood + IN, WOOD)
+    }
+    {
+      const [x, z] = at(-Math.PI * 0.62, orr - 0.9)
+      kit.add(new THREE.CylinderGeometry(0.04, 0.12, 1.0, 8), M(x, oy + 0.5, z), S.wood + IN, WOOD)
+      kit.add(new THREE.TorusGeometry(0.42, 0.025, 6, 32), M(x, oy + 1.4, z, 0.4, 1, 1, 1, 0, 0.4), S.plaster + IN, BRASS)
+      kit.add(new THREE.SphereGeometry(0.38, 24, 16), M(x, oy + 1.4, z, 0, 1, 1, 1, 0, 0.4), S.plaster + IN, [0.75, 0.6, 0.85])
+      kit.add(new THREE.TorusGeometry(0.62, 0.05, 4, 32), M(x, oy + 1.4, z, 0, 1, 1, 0.12, Math.PI / 2 - 0.3, 0.3), S.plaster + IN, [0.85, 0.75, 0.7])
+      discs.push({ x, z, r: 0.5, y0: oy - 1, y1: oy + 1.9 })
+    }
+    {
+      const a = -Math.PI * 0.92, ry = -(door + a)
+      const [x, z] = at(a, orr - 0.45)
+      kit.add(box, M(x, oy + 1.1, z, ry, 0.4, 2.2, 1.7), S.wood + IN, WOOD)
+      for (let shelf = 0; shelf < 4; shelf++)
+        for (let b = 0; b < 11; b++) {
+          const off = -0.7 + b * 0.13 + rnd() * 0.02, h = 0.26 + rnd() * 0.1
+          kit.add(box, M(x - Math.cos(-ry) * 0.22 - Math.sin(-ry) * off, oy + 0.32 + shelf * 0.5 + h / 2, z - Math.sin(-ry) * 0.22 + Math.cos(-ry) * off, ry, 0.22, h, 0.1), S.wood + IN, BOOKS[Math.floor(rnd() * BOOKS.length)])
+        }
+      discs.push({ x, z, r: 0.6, y0: oy - 1, y1: oy + 2.3 })
+    }
+    // its lamp: hung over the room
+    lamp(V(ox, oy + 3.4, oz), new THREE.Color(1.0, 0.7, 0.42), 1.2, 7, 0)
+    // the door, open (swung in on its hinge), in a stone arch
+    kit.add(new THREE.ExtrudeGeometry(arch(dw, dh, new THREE.Shape()), { depth: 0.08, bevelEnabled: false, curveSegments: 10 }).translate(dw / 2, 0, 0), L(M(orr - 0.2, 0.02, dw / 2, Math.PI / 2 + 1.75)), S.wood, DOOR)
+    const frame = arch(dw + 0.46, dh + 0.26, new THREE.Shape())
+    frame.holes.push(arch(dw, dh, new THREE.Path()))
+    kit.add(new THREE.ExtrudeGeometry(frame, { depth: 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 1, curveSegments: 12 }), L(M(orr + 0.05, -0.05, 0, Math.PI / 2)), S.stone, STONE2)
     for (let k = 0; k < 8; k++) {
       const a = door + 0.6 + (k / 8) * Math.PI * 1.7, y = 2.6
       kit.add(new THREE.CircleGeometry(0.32, 18), M(ox + Math.cos(a) * (orr + 0.1), oy + y, oz + Math.sin(a) * (orr + 0.1), Math.PI / 2 - a), S.window, [WARM.r * 6, WARM.g * 6, WARM.b * 6])
+      kit.add(new THREE.CircleGeometry(0.32, 18), M(ox + Math.cos(a) * (orr - 0.17), oy + y, oz + Math.sin(a) * (orr - 0.17), Math.PI / 2 - a + Math.PI), S.pane + IN)
       glows.push({ p: V(ox + Math.cos(a) * (orr + 0.25), oy + y, oz + Math.sin(a) * (orr + 0.25)), color: WARM, size: 0.6 })
     }
     post(ox + Math.cos(door + 0.35) * (orr + 1.2), oz + Math.sin(door + 0.35) * (orr + 1.2), -door)
-    discs.push({ x: ox, z: oz, r: orr + 0.2, y0: oy - 1, y1: oy + 4.2 + orr })
+    rings.push({ x: ox, z: oz, r: orr - 0.08, w: 0.22, gaps: [door], gap: dw / 2 - 0.08, y0: oy - 0.5, top: oy + 4.2 })
+    ceils.push(disc(ox, oz, orr - 0.2, oy + 7.2))
     // the sphere
     const { x: px, z: pz } = ORRERY, py = groundY(px, 0, pz)
     kit.add(new THREE.CylinderGeometry(2.4, 2.65, 0.3, 36), M(px, py + 0.1, pz), S.stone, STONE2)
@@ -1026,5 +1124,5 @@ export function buildVillage() {
     }
   }
 
-  return { kit, cloth, sails, boat, boatAt, orrery, orreryAt, hub, hubYaw, beacon, tower, rings, ceils, lamps, glows, levels, roofSpots, roofMoss, vines, bushes, boxBeds, crown, beams, padFlowers }
+  return { kit, cloth, sails, boat, boatAt, koi, fireAt, scopeEye, orrery, orreryAt, hub, hubYaw, beacon, tower, rings, ceils, lamps, glows, levels, roofSpots, roofMoss, vines, bushes, boxBeds, crown, beams, padFlowers }
 }

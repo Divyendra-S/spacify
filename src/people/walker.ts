@@ -41,6 +41,7 @@ export type WalkWorld = {
   house?: Box[] // the walls and furniture of the house you're at (city/homes.ts)
   levels?: Level[] // floors and things to stand on that aren't the ground: a house's floor, a bed, a trampoline
   ceils?: Level[] // and ceilings over you
+  jump?: number // m/s a jump leaves the ground at, outside (default 2.7: on Vesk, 2.2 m up)
 }
 
 // A level surface: a rectangle in plan (or a disc, radius r, round (cx, cz)) on a plane through (cx, y, cz) with slope
@@ -317,7 +318,7 @@ export class Walker {
       this.buffered = Math.max(0, this.buffered - dt)
       this.air = this.grounded ? 0 : this.air + dt
       if (this.buffered > 0 && this.air < COYOTE && this.vel.y <= 0.5) {
-        this.vel.y = inside ? 2.0 : 2.7 // inside: 1.2 m (the hab's ceiling); outside: 2.2 m up, 3.3 s in the air
+        this.vel.y = inside ? 2.0 : (w.jump ?? 2.7) // inside: 1.2 m (the hab's ceiling); on Vesk outside: 2.2 m up, 3.3 s in the air
         this.grounded = false
         this.air = COYOTE
         this.buffered = 0
@@ -441,7 +442,7 @@ export class Walker {
     d.grounded = this.grounded
     d.air = Math.max(0, p.y - gy)
     d.dip = this.dip
-    d.lowG = !inside
+    d.lowG = !inside && g < 4 // (the long stride is low gravity's: not on the Isles)
     d.sprint = input.fast && vh > 4
     d.look = Math.atan2(Math.sin(this.camYaw - this.yaw), Math.cos(this.camYaw - this.yaw))
     d.pitch = this.camPitch

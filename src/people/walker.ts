@@ -37,7 +37,8 @@ export type WalkWorld = {
   more: Disc[] // the town's domes, tanks and towers
   rocks: { discs: Disc[]; count: number } // boulders near you
   pressurised: boolean
-  ring?: { x: number; z: number; r: number; w: number; gaps: number[]; gap: number; top?: number } // the dome's wall (r, w half its thickness), open at its gates (angles; gap: half a gate's width, m), up to `top` (y)
+  ring?: Ring // the dome's wall
+  rings?: Ring[] // more ring walls: a house's, a tower's (the Isles)
   house?: Box[] // the walls and furniture of the house you're at (city/homes.ts)
   levels?: Level[] // floors and things to stand on that aren't the ground: a house's floor, a bed, a trampoline
   ceils?: Level[] // and ceilings over you
@@ -47,6 +48,18 @@ export type WalkWorld = {
 // A level surface: a rectangle in plan (or a disc, radius r, round (cx, cz)) on a plane through (cx, y, cz) with slope
 // (gx, gz) (the old town's floors are tilted 1° in the Cistern's frame), and how much it throws you back up if you land
 // on it (a bed, a trampoline).
+/** A ring wall (r, w half its thickness), open at its gates (angles; gap: half a gate's width, m), from `y0` up to
+ * `top` (y). */
+export type Ring = { x: number; z: number; r: number; w: number; gaps: number[]; gap: number; top?: number; y0?: number }
+// is a point (with room m round it) in the ring's wall, not in a gate?
+const inWall = (ring: Ring, x: number, y: number, z: number, m: number) => {
+  if ((ring.top !== undefined && y > ring.top) || (ring.y0 !== undefined && y + 1.8 < ring.y0)) return false
+  const d = Math.hypot(x - ring.x, z - ring.z)
+  if (Math.abs(d - ring.r) >= ring.w + m) return false
+  const a = Math.atan2(z - ring.z, x - ring.x)
+  for (const g of ring.gaps) if (Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) * ring.r < ring.gap - (m === R ? 0 : m)) return false
+  return true
+}
 export type Level = { x0: number; x1: number; z0: number; z1: number; cx: number; cz: number; y: number; gx: number; gz: number; bounce?: number; r?: number }
 export const levelAt = (l: Level, x: number, z: number) =>
   (l.r ? (x - l.cx) ** 2 + (z - l.cz) ** 2 < l.r * l.r : x >= l.x0 && x <= l.x1 && z >= l.z0 && z <= l.z1) ? l.y + l.gx * (x - l.cx) + l.gz * (z - l.cz) : NaN
@@ -225,16 +238,8 @@ export class Walker {
     for (const c of w.extra) if (inDisc(c)) return true
     for (const c of w.more) if (inDisc(c)) return true
     for (let i = 0; i < w.rocks.count; i++) if (inDisc(w.rocks.discs[i])) return true
-    const ring = w.ring
-    if (ring && !(ring.top !== undefined && p.y > ring.top)) {
-      const d = Math.hypot(p.x - ring.x, p.z - ring.z)
-      if (Math.abs(d - ring.r) < ring.w + R) {
-        const a = Math.atan2(p.z - ring.z, p.x - ring.x)
-        let gate = false
-        for (const g of ring.gaps) if (Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) * ring.r < ring.gap) gate = true
-        if (!gate) return true
-      }
-    }
+    if (w.ring && inWall(w.ring, p.x, p.y, p.z, R)) return true
+    if (w.rings) for (const r of w.rings) if (inWall(r, p.x, p.y, p.z, R)) return true
     if (w.ceils) for (const c of w.ceils) if (p.y + 1.85 > levelAt(c, p.x, p.z) && p.y < levelAt(c, p.x, p.z)) return true
     return false
   }
@@ -343,6 +348,7 @@ export class Walker {
     for (const c of w.more) this.disc(c)
     for (let i = 0; i < w.rocks.count; i++) this.disc(w.rocks.discs[i])
     if (w.ring) this.wall(w.ring)
+    if (w.rings) for (const r of w.rings) this.wall(r)
 
     // the ground: stick to it walking downhill, land on it falling
     // a ceiling over you stops your head
@@ -500,15 +506,10 @@ export class Walker {
   }
 
   // a ring wall: kept to whichever side of it you're on, except through a gate
-  private wall(ring: NonNullable<WalkWorld['ring']>) {
+  private wall(ring: Ring) {
     const p = this.pos, ex = p.x - ring.x, ez = p.z - ring.z, d = Math.hypot(ex, ez)
-    if (ring.top !== undefined && p.y > ring.top) return // (over it, flying: the glass is game.ts's)
-    if (d < 1e-6 || Math.abs(d - ring.r) >= ring.w + R) return
-    const a = Math.atan2(ez, ex)
-    for (const g of ring.gaps) {
-      const da = Math.atan2(Math.sin(a - g), Math.cos(a - g))
-      if (Math.abs(da) * ring.r < ring.gap) return
-    }
+    // (over it, flying: the glass is game.ts's)
+    if (d < 1e-6 || !inWall(ring, p.x, p.y, p.z, R)) return
     const to = d < ring.r ? ring.r - ring.w - R : ring.r + ring.w + R
     p.x = ring.x + (ex / d) * to
     p.z = ring.z + (ez / d) * to
@@ -560,16 +561,8 @@ export class Walker {
       const c = this.nearDiscs[i]
       if (y > c.y0 - m && y < c.y1 + m && Math.hypot(x - c.x, z - c.z) < c.r + m) return true
     }
-    const ring = w.ring
-    if (ring && !(ring.top !== undefined && y > ring.top)) {
-      const d = Math.hypot(x - ring.x, z - ring.z)
-      if (Math.abs(d - ring.r) < ring.w + m) {
-        const a = Math.atan2(z - ring.z, x - ring.x)
-        let gate = false
-        for (const g of ring.gaps) if (Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) * ring.r < ring.gap - m) gate = true
-        if (!gate) return true
-      }
-    }
+    if (w.ring && inWall(w.ring, x, y, z, m)) return true
+    if (w.rings) for (const r of w.rings) if (inWall(r, x, y, z, m)) return true
     if (w.ceils) for (const c of w.ceils) if (y > levelAt(c, x, z) - 0.45) return true // (clear of the beams under it)
     // (the ground's only worth looking up near your feet's level: the camera's usually well over it)
     return y < this.pos.y + 1.2 && y < this.groundAt(x, y + 1, z, w) + 0.25

@@ -1,0 +1,370 @@
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { CASTER, CASTER_FAR } from '../render/shadows'
+import { LIT_GLSL, litUniforms } from './look'
+import { GROUND_GLSL } from './land'
+import { MAP, MAIN, PLAZA, groundY, mapAt, rimAt, rng } from './shape'
+import type { buildVillage } from './village'
+
+// What grows on the main isle (AGENTS.md "The Isles"). Grass as the dome's is (city/grass.ts, after Small Magic): a
+// tile of blades laid again and again round the eye, each blade working out from the map where it stands, how tall it
+// is, and which way the wind and you lean it; cut into chunks, each its own draw, culled. Flowers: one instanced draw
+// of heads and stems, shaped in the fragment shader (daisies, violets, roses, tall spikes, bells). Leaves: painterly
+// dabs, quads turned to the eye and shaped as blots (the old tree's crown, the bushes, the ivy on the houses).
+// Everything here is lit per vertex: thin things, and a lot of them.
+
+type Village = ReturnType<typeof buildVillage>
+const TILE = 40, CHUNKS = 4, BLADES = 230_000
+
+const GRASS_VERT = /* glsl */ `
+  ${LIT_GLSL}
+  ${GROUND_GLSL}
+  uniform sampler2D uMap;
+  uniform vec4 uFade; // where blades start to thin, where they're gone, how ragged that is
+  attribute vec4 seed;
+  varying vec3 vC;
+  vec4 mapAt(vec2 xz) { return texture2D(uMap, xz / ${(2 * MAP.half).toFixed(1)} + 0.5); }
+  void main() {
+    vec2 cell = seed.xy * ${TILE.toFixed(1)};
+    vec2 w = cell + floor((uEye.xz - cell) / ${TILE.toFixed(1)} + 0.5) * ${TILE.toFixed(1)};
+    vec4 m = mapAt(w);
+    float dist = distance(w, uEye.xz);
+    float keep = (1.0 - smoothstep(uFade.x, uFade.y, dist + (seed.z - 0.5) * uFade.z)) * step(seed.w * 0.9 + 0.06, m.a);
+    vec3 root = vec3(w.x, m.r, w.y);
+    vec4 v = modelViewMatrix * vec4(root + vec3(0.0, 0.2, 0.0), 1.0);
+    if (keep < 0.01 || v.z > 0.8 || abs(v.x) > -v.z / projectionMatrix[0][0] + 0.8 || abs(v.y) > -v.z / projectionMatrix[1][1] + 0.8) {
+      gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+      return;
+    }
+    float h = (0.16 + 0.32 * seed.z * seed.z + 0.16 * nz(w * 0.05)) * smoothstep(0.05, 0.6, m.a) * mix(0.3, 1.0, keep);
+    float ang = seed.z * 40.0;
+    vec2 face = vec2(cos(ang), sin(ang)), side = vec2(-face.y, face.x);
+    float gust = nz2(w * 0.035 - uWind.xy * uNow * 0.1);
+    vec2 lean = face * (0.12 + 0.3 * seed.w) + uWind.xy * uWind.z * (0.15 + 1.1 * gust * gust) + side * sin(uNow * (2.0 + seed.w * 1.5) + seed.z * 30.0) * 0.06;
+    // (and it bends away from you)
+    vec2 dv = w - uPush.xy;
+    float dl = length(dv);
+    lean += dv / max(dl, 0.05) * (1.0 - smoothstep(0.0, uPush.z, dl)) * uPush.w;
+    float ll = length(lean);
+    if (ll > 1.4) lean *= 1.4 / ll;
+    float t = position.y;
+    vec3 p = root + vec3(lean.x * t * t * h, h * t * (1.0 - 0.35 * min(ll, 1.0) * t), lean.y * t * t * h) + vec3(side.x, 0.0, side.y) * position.x * 0.04 * (1.0 - t);
+    vec4 wp = modelMatrix * vec4(p, 1.0);
+    vec3 n = normalize(vec3(face.x * 0.35 + lean.x * 0.3, 1.0, face.y * 0.35 + lean.y * 0.3));
+    vec3 tip = grassCol(w) * (1.05 + 0.3 * seed.w), base = grassCol(w) * vec3(0.4, 0.55, 0.5);
+    vC = air(lit(mix(base, tip, t * t), n, wp.xyz, mix(0.5, 1.0, t)), wp.xyz, uSun);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`
+
+const PASS_FRAG = /* glsl */ `
+  varying vec3 vC;
+  void main() { gl_FragColor = vec4(vC, 1.0); }`
+
+// light for something thin, per vertex: how it's lit (for a white albedo; the fragment's colour multiplies it), and the
+// air in front of it
+const LIGHT_VARY = /* glsl */ `
+  varying vec3 vLight;
+  varying vec4 vHaze;
+  void light(vec3 n, vec3 p, float ao) {
+    vLight = lit(vec3(1.0), n, p, ao);
+    float d = length(p);
+    vHaze = vec4(mix(uHaze, uHazeSun, pow(max(dot(p / max(d, 1e-3), uSun), 0.0), 3.0) * 0.6), uAirK > 0.0 ? (1.0 - exp(-d * uAirK)) * 0.97 : 0.0);
+  }`
+
+export type Flora = { group: THREE.Group; leaves: THREE.Mesh; update: (eye: THREE.Vector3) => void }
+
+export function buildFlora(map: THREE.Texture, village: Village): Flora {
+  const group = new THREE.Group()
+  const uniforms = { ...litUniforms(), uMap: { value: map } }
+  const rnd = rng(9)
+
+  // ---- grass
+  const blade = new THREE.BufferGeometry()
+  blade.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0.5, 0, 1, 0.5, 0, 0, 1, 0], 3))
+  blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4])
+  const grassMat = new THREE.ShaderMaterial({ uniforms: { ...uniforms, uFade: { value: new THREE.Vector4(11, 18, 4, 0) } }, vertexShader: GRASS_VERT, fragmentShader: PASS_FRAG })
+  const chunks: { x: number; z: number; mesh: THREE.Mesh }[] = []
+  const per = Math.round(BLADES / (CHUNKS * CHUNKS)), size = TILE / CHUNKS
+  for (let cz = 0; cz < CHUNKS; cz++)
+    for (let cx = 0; cx < CHUNKS; cx++) {
+      const seed = new Float32Array(per * 4)
+      for (let i = 0; i < per; i++) seed.set([(cx + rnd()) / CHUNKS, (cz + rnd()) / CHUNKS, rnd(), rnd()], i * 4)
+      const g = new THREE.InstancedBufferGeometry()
+      g.setAttribute('position', blade.getAttribute('position'))
+      g.setIndex(blade.getIndex())
+      g.setAttribute('seed', new THREE.InstancedBufferAttribute(seed, 4))
+      g.instanceCount = per
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), size * Math.SQRT1_2 + 1.2)
+      const mesh = new THREE.Mesh(g, grassMat)
+      mesh.matrixAutoUpdate = false
+      group.add(mesh)
+      chunks.push({ x: (cx + 0.5) * size, z: (cz + 0.5) * size, mesh })
+    }
+
+  // ---- flowers: where the map has them, in the window boxes, on the roofs, round the shrine and the pond
+  type F = { p: THREE.Vector3; s: number; type: number }
+  const flowers: F[] = []
+  const m4 = [0, 0, 0, 0]
+  // types: 0 daisy (some glow), 1 violet, 2 rose-pink, 3 spike (lupin), 4 bell (on the ivy), 5 small gold
+  const pick = () => {
+    const u = rnd()
+    return u < 0.3 ? 0 : u < 0.55 ? 1 : u < 0.68 ? 2 : u < 0.86 ? 3 : 5
+  }
+  for (let tries = 0; tries < 160_000 && flowers.length < 26_000; tries++) {
+    const x = (rnd() * 2 - 1) * MAP.half, z = (rnd() * 2 - 1) * MAP.half
+    mapAt(x, z, m4)
+    if (m4[2] < 0.05 || rnd() > m4[2]) continue
+    if (Math.hypot(x, z) > rimAt(MAIN, Math.atan2(z, x)) - 1.2) continue
+    const type = pick()
+    flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: (type === 3 ? 0.8 : 0.75) + rnd() * 0.5, type })
+  }
+  // a sprinkle of small ones in all the grass
+  for (let tries = 0; tries < 60_000 && flowers.length < 34_000; tries++) {
+    const x = (rnd() * 2 - 1) * MAP.half, z = (rnd() * 2 - 1) * MAP.half
+    mapAt(x, z, m4)
+    if (m4[3] < 0.6 || rnd() < 0.7) continue
+    if (Math.hypot(x, z) > rimAt(MAIN, Math.atan2(z, x)) - 1.2) continue
+    flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: 0.5 + rnd() * 0.3, type: rnd() < 0.6 ? 0 : 5 })
+  }
+  for (const b of village.boxBeds)
+    for (let i = 0; i < 9; i++) flowers.push({ p: b.clone().add(new THREE.Vector3((rnd() - 0.5) * 0.7, 0, (rnd() - 0.5) * 0.7)), s: 0.6 + rnd() * 0.3, type: [1, 2, 0][i % 3] })
+  for (const r of village.roofSpots) flowers.push({ p: r.p.clone(), s: 0.8 + rnd() * 0.5, type: rnd() < 0.5 ? 0 : 1 })
+  for (let i = 0; i < 70; i++) {
+    const a = rnd() * Math.PI * 2, d = 2.6 + rnd() * 0.8, x = PLAZA.x + Math.cos(a) * d, z = PLAZA.z + Math.sin(a) * d
+    if (rnd() < 0.5) continue
+    flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: 0.8 + rnd() * 0.4, type: rnd() < 0.5 ? 0 : 3 })
+  }
+  for (const v of village.vines)
+    for (let k = 0; k < 3; k++) if (rnd() < 0.6) flowers.push({ p: v.p.clone().addScaledVector(v.out, 0.12).setY(v.p.y - v.len * (0.3 + 0.6 * rnd())), s: 0.8, type: 4 })
+  const fPos = new Float32Array(flowers.length * 4), fKind = new Float32Array(flowers.length * 4)
+  flowers.forEach((f, i) => {
+    fPos.set([f.p.x, f.p.y, f.p.z, f.s], i * 4)
+    // (a tenth of the daisies glow, as if they'd kept the day's light)
+    fKind.set([f.type + (f.type === 0 && rnd() < 0.12 ? 10 : 0), rnd() * 6.28, rnd(), rnd()], i * 4)
+  })
+  const fq = new THREE.BufferGeometry()
+  fq.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0, -1, 0, 1, 1, 0, 1, -1, 1, 1, 1, 1, 1], 3))
+  fq.setIndex([0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6])
+  const fg = new THREE.InstancedBufferGeometry()
+  fg.setAttribute('position', fq.getAttribute('position'))
+  fg.setIndex(fq.getIndex())
+  fg.setAttribute('iPos', new THREE.InstancedBufferAttribute(fPos, 4))
+  fg.setAttribute('iKind', new THREE.InstancedBufferAttribute(fKind, 4))
+  fg.instanceCount = flowers.length
+  const flowerMesh = new THREE.Mesh(
+    fg,
+    new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */ `
+        ${LIT_GLSL}
+        ${LIGHT_VARY}
+        attribute vec4 iPos, iKind;
+        varying vec2 vUv;
+        varying float vType, vPart, vGlow, vSeed;
+        void main() {
+          float type = mod(iKind.x, 10.0);
+          vType = type;
+          vGlow = step(9.5, iKind.x);
+          vSeed = iKind.w;
+          vec3 base = iPos.xyz;
+          vec3 toEye = uEye - base;
+          float dist = length(toEye);
+          float s = iPos.w * (1.0 - smoothstep(32.0, 46.0, dist + iKind.z * 6.0));
+          vec4 v = modelViewMatrix * vec4(base, 1.0);
+          if (s < 0.01 || v.z > 1.0 || abs(v.x) > -v.z / projectionMatrix[0][0] + 1.0 || abs(v.y) > -v.z / projectionMatrix[1][1] + 1.0) {
+            gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+            return;
+          }
+          float spike = step(2.5, type) * step(type, 3.5), bell = step(3.5, type) * step(type, 4.5);
+          float H = spike > 0.5 ? (0.45 + 0.35 * iKind.w) * s : bell > 0.5 ? 0.0 : (0.12 + 0.14 * iKind.w) * s;
+          vec2 sway = uWind.xy * uWind.z * 0.1 * sin(uNow * 1.6 + iKind.z * 6.28) * (H + 0.1);
+          vec2 dv = base.xz - uPush.xy;
+          float dl = length(dv);
+          sway += dv / max(dl, 0.05) * (1.0 - smoothstep(0.0, uPush.z, dl)) * uPush.w * 0.25;
+          vec3 top = base + vec3(sway.x, H, sway.y);
+          vec3 p, n;
+          vec3 e = normalize(uEye - top);
+          if (position.z < 0.5) {
+            // the head: a disc facing up, turned a little toward the eye (bells hang, facing it)
+            float hs = spike > 0.5 ? 0.0 : (type > 4.5 ? 0.045 : type < 0.5 ? 0.06 : 0.085) * s * (bell > 0.5 ? 0.8 : 1.0);
+            vec3 up = bell > 0.5 ? e : normalize(vec3(0.0, 1.0, 0.0) * 0.8 + e * 0.45 + vec3(cos(iKind.y), 0.0, sin(iKind.y)) * 0.25);
+            vec3 ax = normalize(cross(up, vec3(cos(iKind.y), 0.0, sin(iKind.y)) + vec3(0.0, 0.01, 0.0)));
+            vec3 ay = cross(up, ax);
+            p = top + (ax * position.x + ay * position.y) * hs;
+            n = up;
+            vUv = position.xy;
+            vPart = 0.0;
+          } else {
+            // the stem (or the spike of florets), a strip turned to the eye
+            vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), toEye + vec3(0.001, 0.0, 0.0)));
+            float wd = spike > 0.5 ? 0.075 * s : 0.006;
+            p = mix(base, top, position.y) + side * position.x * wd;
+            p.y -= 0.03;
+            n = normalize(e + vec3(0.0, 0.6, 0.0));
+            vUv = vec2(position.x, position.y);
+            vPart = 1.0;
+          }
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          light(n, wp.xyz, 0.9);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vLight;
+        varying vec4 vHaze;
+        varying vec2 vUv;
+        varying float vType, vPart, vGlow, vSeed;
+        vec3 petal(float t) {
+          return t < 0.5 ? vec3(0.95, 0.93, 0.88) : t < 1.5 ? mix(vec3(0.45, 0.32, 0.9), vec3(0.62, 0.5, 0.98), vSeed) : t < 2.5 ? vec3(0.95, 0.5, 0.68) : t < 3.5 ? mix(vec3(0.52, 0.38, 0.92), vec3(0.78, 0.6, 0.98), vSeed) : t < 4.5 ? vec3(0.5, 0.36, 0.86) : vec3(1.0, 0.78, 0.25);
+        }
+        void main() {
+          vec3 alb;
+          float emit = 0.0;
+          if (vPart < 0.5) {
+            float r = length(vUv), a = atan(vUv.y, vUv.x);
+            float np = vType < 0.5 ? 9.0 : vType > 4.5 ? 6.0 : 5.0;
+            float edge = vType > 3.5 && vType < 4.5 ? 0.85 - 0.25 * smoothstep(0.0, 1.0, -vUv.y) : 0.6 + 0.4 * pow(abs(cos(a * np * 0.5 + vSeed * 6.0)), 0.6);
+            if (r > edge) discard;
+            alb = petal(vType) * (0.75 + 0.35 * r);
+            float eye = vType < 0.5 || vType > 4.5 ? 0.26 : 0.18;
+            alb = mix(alb, vType < 0.5 ? vec3(1.0, 0.75, 0.2) : vec3(0.98, 0.85, 0.4), 1.0 - smoothstep(eye - 0.06, eye, r));
+            emit = vGlow * (1.0 - smoothstep(0.2, 0.9, r)) * 7.0;
+          } else if (vType > 2.5 && vType < 3.5) {
+            // a lupin: florets up the top two thirds, narrowing, on a green stem
+            float y = vUv.y, x = vUv.x;
+            if (y < 0.3) {
+              if (abs(x) > 0.12) discard;
+              alb = vec3(0.16, 0.34, 0.1);
+            } else {
+              float w = 1.0 - pow((y - 0.3) / 0.7, 1.4) * 0.85;
+              vec2 g = vec2(x / w * 2.0, y * 16.0);
+              vec2 c = fract(g) - 0.5;
+              if (abs(x) > w || dot(c, c) > 0.3) discard;
+              alb = petal(3.0) * (0.7 + 0.45 * (0.5 - c.y));
+            }
+          } else {
+            alb = vec3(0.16, 0.34, 0.1);
+          }
+          vec3 col = alb * vLight + alb * emit;
+          gl_FragColor = vec4(mix(col, vHaze.rgb, vHaze.a), 1.0);
+        }`,
+    }),
+  )
+  flowerMesh.frustumCulled = false
+  flowerMesh.renderOrder = 1 // (it discards)
+  group.add(flowerMesh)
+
+  // ---- leaves: dabs in the old tree's crown, the bushes, the ivy
+  type D = { p: THREE.Vector3; n: THREE.Vector3; s: number; kind: number }
+  const dabs: D[] = []
+  const inBall = (c: THREE.Vector3, r: number, count: number, size: number, kind: number, squash = 0.75) => {
+    for (let i = 0; i < count; i++) {
+      const u = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1)
+      if (u.lengthSq() > 1 || u.lengthSq() < 1e-4) {
+        i--
+        continue
+      }
+      const d = Math.pow(u.length(), 0.35)
+      const n = u.clone().normalize()
+      dabs.push({ p: c.clone().add(new THREE.Vector3(n.x * d * r, n.y * d * r * squash, n.z * d * r)), n, s: size * (0.75 + 0.5 * rnd()), kind })
+    }
+  }
+  for (const c of village.crown) inBall(c.c, c.r, Math.round(c.r * c.r * 120), 0.62, 0)
+  for (const b of village.bushes) {
+    const r = 0.65 + rnd() * 0.5
+    inBall(b.clone().setY(b.y + r * 0.55), r, Math.round(r * r * 150), 0.3, 1)
+    if (rnd() < 0.4) for (let i = 0; i < 6; i++) dabs.push({ p: b.clone().add(new THREE.Vector3((rnd() - 0.5) * r * 1.6, r * (0.6 + rnd() * 0.6), (rnd() - 0.5) * r * 1.6)), n: new THREE.Vector3(0, 1, 0), s: 0.13, kind: 3 })
+  }
+  for (const v of village.vines) {
+    const n = Math.round(v.len / 0.09)
+    for (let i = 0; i < n; i++) {
+      const t = i / n
+      dabs.push({ p: v.p.clone().addScaledVector(v.out, 0.08 + 0.05 * Math.sin(t * 9)).add(new THREE.Vector3((rnd() - 0.5) * 0.1, -t * v.len, (rnd() - 0.5) * 0.1)), n: v.out.clone().setY(0.3).normalize(), s: 0.15 + rnd() * 0.08, kind: 2 })
+    }
+  }
+  const dPos = new Float32Array(dabs.length * 4), dN = new Float32Array(dabs.length * 4)
+  dabs.forEach((d, i) => {
+    dPos.set([d.p.x, d.p.y, d.p.z, d.s], i * 4)
+    dN.set([d.n.x, d.n.y, d.n.z, d.kind + rnd() * 0.9], i * 4)
+  })
+  const dq = new THREE.PlaneGeometry(2, 2)
+  const dg = new THREE.InstancedBufferGeometry()
+  dg.setAttribute('position', dq.getAttribute('position'))
+  dg.setIndex(dq.getIndex())
+  dg.setAttribute('iPos', new THREE.InstancedBufferAttribute(dPos, 4))
+  dg.setAttribute('iN', new THREE.InstancedBufferAttribute(dN, 4))
+  dg.instanceCount = dabs.length
+  const leaves = new THREE.Mesh(
+    dg,
+    new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: /* glsl */ `
+        ${LIT_GLSL}
+        ${LIGHT_VARY}
+        attribute vec4 iPos, iN;
+        varying vec2 vUv;
+        varying vec3 vAlb;
+        varying float vKind, vSeed;
+        void main() {
+          vec3 c = iPos.xyz;
+          float kind = floor(iN.w), sd = fract(iN.w) / 0.9;
+          vKind = kind;
+          vSeed = sd;
+          vec4 v = modelViewMatrix * vec4(c, 1.0);
+          float s = iPos.w;
+          if (v.z > s || abs(v.x) > -v.z / projectionMatrix[0][0] + 2.0 || abs(v.y) > -v.z / projectionMatrix[1][1] + 2.0) {
+            gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+            return;
+          }
+          // (they flutter)
+          c += vec3(uWind.x, 0.0, uWind.y) * sin(uNow * 2.3 + sd * 40.0 + c.y) * 0.03 * (kind < 0.5 ? 1.5 : 1.0);
+          float a = sd * 6.28;
+          vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * position.xy;
+          v = modelViewMatrix * vec4(c, 1.0);
+          v.xy += q * s;
+          vec3 e = normalize(uEye - c);
+          vec3 n = normalize(iN.xyz * 0.85 + e * 0.35);
+          vec3 wp = (modelMatrix * vec4(c, 1.0)).xyz;
+          light(n, wp, mix(0.55, 1.0, smoothstep(-0.6, 0.6, iN.y)));
+          vAlb = kind < 0.5 ? mix(vec3(0.13, 0.32, 0.08), vec3(0.34, 0.5, 0.1), sd) : kind < 1.5 ? mix(vec3(0.1, 0.27, 0.08), vec3(0.24, 0.42, 0.1), sd) : kind < 2.5 ? mix(vec3(0.08, 0.24, 0.07), vec3(0.18, 0.38, 0.1), sd) : vec3(0.97, 0.92, 0.95);
+          vUv = position.xy;
+          gl_Position = projectionMatrix * v;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec3 vLight, vAlb;
+        varying vec4 vHaze;
+        varying vec2 vUv;
+        varying float vKind, vSeed;
+        void main() {
+          float r = length(vUv), a = atan(vUv.y, vUv.x);
+          // a blot of leaves: three lobes, ragged
+          float edge = vKind > 2.5 ? 0.7 + 0.3 * cos(a * 5.0) : 0.72 + 0.2 * cos(a * 3.0 + vSeed * 6.0) + 0.08 * cos(a * 7.0 + vSeed * 13.0);
+          if (r > edge) discard;
+          vec3 alb = vAlb * (0.8 + 0.35 * (vUv.y * 0.5 + 0.5));
+          vec3 col = alb * vLight;
+          gl_FragColor = vec4(mix(col, vHaze.rgb, vHaze.a), 1.0);
+        }`,
+    }),
+  )
+  leaves.frustumCulled = false
+  leaves.renderOrder = 1
+  group.add(leaves)
+
+  // the crown's and the bushes' shadows: balls only the sun's cameras see
+  const balls = [...village.crown.map(c => ({ c: c.c, r: c.r * 0.82 })), ...village.bushes.map(b => ({ c: b.clone().setY(b.y + 0.5), r: 0.6 }))]
+  const shade = new THREE.Mesh(mergeGeometries(balls.map(b => new THREE.IcosahedronGeometry(b.r, 1).scale(1, 0.75, 1).translate(b.c.x, b.c.y, b.c.z)))!)
+  shade.layers.set(CASTER)
+  shade.layers.enable(CASTER_FAR)
+  group.add(shade)
+
+  const update = (eye: THREE.Vector3) => {
+    for (const c of chunks) {
+      const x = c.x + Math.round((eye.x - c.x) / TILE) * TILE, z = c.z + Math.round((eye.z - c.z) / TILE) * TILE
+      const s = (c.mesh.geometry as THREE.InstancedBufferGeometry).boundingSphere!
+      const far = Math.hypot(x - eye.x, z - eye.z) > 18 + 2 + s.radius
+      const outside = Math.hypot(x, z) > MAP.half + s.radius
+      c.mesh.visible = !far && !outside
+      if (c.mesh.visible) s.center.set(x, mapAt(x, z, m4)[0], z)
+    }
+  }
+  return { group, leaves, update }
+}

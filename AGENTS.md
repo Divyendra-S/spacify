@@ -64,7 +64,9 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - The Isles (`?isles`, `src/isles/`): `isles.ts` (the entry and its frame), `shape.ts` (the lie of the land, where
   everything stands, the colliders), `look.ts` (the light, the sky's colours, the shared lit GLSL), `land.ts`, `village.ts`,
   `flora.ts`, `water.ts`, `sky.ts`, `life.ts` (halos, the fire's flames, sky lanterns), `night.ts` (the hour: dusk and
-  night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (the villagers), `rain.ts`.
+  night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (who you can be, and the villagers;
+  their models are `people/`), `talk.ts` (what they say, and answers to what you say), `regions.ts` (Frostpeak's,
+  Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -273,8 +275,11 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   leans and banks. Low gravity lengthens the stride. `dress()` gives our skeleton the model's proportions (each leg's
   own lengths and ankle height: the rig isn't symmetrical), and `retarget()` turns the model's bones to match ours
   every frame, its A-pose's limbs first turned to hang straight as ours do.
-- Third person is the default, over the right shoulder on springs, and pulled in by what it would go through; V
-  switches (remembered in `localStorage`). In first person the suit still casts its shadow.
+- Third person is the default, over the right shoulder, and pulled in by what it would go through (eased over a few
+  frames; at once only if the camera's in something); V switches (remembered in `localStorage`). Only the pivot's
+  offset from you is on a spring, never its place in the world: a spring on a moving point trails 2v/k (metres in a
+  fall or at flying speed, and a little more or less each frame when frames come unevenly, so you judder on the
+  screen). In first person the suit still casts its shadow.
 - Moving accelerates and stops on exponential curves; jumping has coyote time, a buffer and a short hop if you let go.
 - Besides the ground and the Cistern's floors, the walker stands on `levels` (a room's floor, furniture, a trampoline:
   a rectangle or disc on the town's tilted plane; `bounce` throws you back up) and stops its head on `ceils`; the third
@@ -291,8 +296,7 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 
 - F flies (not in the Cistern): where you look, Space up, C down (on the ground: land), ⇧ fast (30 m/s). The body tips
   into its line as it speeds up (upright climbing, head first diving), banks into turns, and trails motes; the legs
-  trail and the arms take a flier's pose (`Drive.fly`). The camera's pivot is led by your speed while you fly, or its
-  spring would trail metres behind. Under the dome you're kept 2 m inside the glass (`keepToDome()`, the town's
+  trail and the arms take a flier's pose (`Drive.fly`). Under the dome you're kept 2 m inside the glass (`keepToDome()`, the town's
   frame; the wall below its top is the walker's ring, `ring.top`); from outside, 2 m off it. At most 600 m up.
 - A click (or R) is a bolt, unless you're holding something or there's a ball at your feet: an orb from your right
   hand to what's under the middle of the view, trailing sparks, bursting on whatever it meets (`solidAt()`: the
@@ -335,44 +339,81 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 ### The Isles (`?isles`, `src/isles/`)
 
 A second place, not part of the story: a village on a floating rock over a sea of cloud, an hour before sunset (N, or
-the button, turns it to a clear night and back), to walk round as any of the five figures, with three hamlets on isles
+the button, turns it to a clear night and back), to walk round as one of its villagers (see below), with three hamlets on isles
 of their own joined to it by rope bridges: the Market (east: stalls, a well, the band's tent), the Mill (north-west: a
 windmill whose sails turn, a field of lavender) and the Lookout (south: a lighthouse whose lamp sweeps, with a stair
 inside up to its gallery). Two more are out on their own, to fly to: the Grove (north-east: a great tree in blossom,
 lanterns and a swing in it, standing stones with runes alight, glowing mushrooms) and the Observatory (south-west: a
-domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). `main.ts` loads it instead of
+domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). Four of the outer isles are
+lived on, to fly to (`OUTER`, unmapped; `regions.ts` builds them): Shepherd's Rest (a paddock and its flock), Highkeep
+(a tower, a curtain wall, banners), a travellers' camp (tents, a wagon, a fire) and an orchard (fruit trees, hives);
+the old temple's ruin has lanterns and a hermit, and walking through its gate takes you to one of the map's stops. On the horizon, half a kilometre off, are three more regions, each a big
+isle and its neighbours: Frostpeak (north-west: a snowy mountain with a summit cairn and a ledge, a
+lodge village round a fire, a hot spring, a frozen pond, pines, a woodcutter's isle, a bell on a high isle) and Haven
+(south-east: a town of tiled two-storey houses on a ring road, a plaza with a fountain and stalls, a clock
+tower, a tavern, docks with two airships tied up; a third airship flies a loop through all three regions). Mirrormere
+(south-west) is the strange one: an isle that's a crater of black glass round a lake, columns of basalt round its shore
+and out of its water (one a stair up out of it), stalks of light, a town of salvaged houseboats under neon moored along
+boardwalks from a hub (a pavilion under a glass dome, a fire) to a market barge, three isles floating over it pouring
+falls into it, a spout that throws you up onto the lowest (and a high board to dive off it), the Halo (a ring of metal
+hung over the west islet, pouring thirty streams round a monolith), and the lake's floor a drowned engine whose seams
+light up. M opens the map (`atlas.ts`): every isle, you on it, and travel to ten stops (the regions, the Grove, the
+Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9. Until you first open it, a line at the start says where all this is. `main.ts` loads it instead of
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
 with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: E talks, boards the boat
-or looks through the telescope; Q fishes; N night, R rain, T lets time pass (also buttons); M sound.
+or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–8 or the wheel picks one; X
+slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
-  walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map over the village and the hamlets
-  (height, worn ways, flowers, grass: `bakeMap()`, 1440² over 448 m) all read it. Change the land there and nowhere
+  walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map per region (`REGIONS`: height,
+  worn ways, flowers, grass; `bakeMap(region)`, the village's 1440² over 448 m, the others' 1024² over 392 m) all read
+  it. The shaders read the eye's region's map (`mapU`, `MAP_GLSL`; `useRegion()` swaps it when the eye crosses over),
+  so a region's ground and grass are only right near it; where that map has no isle (another region's, or the outer
+  scenery, seen from here) the land shader draws plain meadow. Frostpeak's snow is `snowAt()` (`SNOW_GLSL`, in the lit GLSL:
+  it also turns the ground's bounce light white), by distance from its region's centre. Mirrormere's top is `lakeTop()`
+  (a ridge, its islets, the notch it spills by; under water you stand chest-deep, swimming), and its glass is
+  `crater()` and `hexCell()` (`CRATER_GLSL`: the ground's hexagons and their lit seams, and the lake's floor); its
+  columns are `S.basalt`. Change the land there and nowhere
   else. Hills are `HILLS` on the main isle and an isle's own `hills`. Level ground (squares, yards, a house's footprint,
   the mill's and lighthouse's feet) is `FLATS`; what stands where is in `shape.ts` too.
 - Each isle is a grass top and a rock shell hung from its rim (`land.ts`). The shell's first ring is the top's own edge:
   anywhere else, you see through the gap into the hollow isle. Mapped isles' tops are fine grids that read the map.
-- Everything built is merged by `Kit` into one mesh per material, each part's look picked per vertex (`S` in `land.ts`,
-  drawn in the shader with no textures): the near isles, the far ones, the village and hamlets, their cloth (banners,
+- Everything built is merged by `Kit` into one mesh per material and region (`into(x, z)` in `village.ts` picks the
+  region's kits; a region's isles are fine grids within 420 m, coarse rings beyond), each part's look picked per vertex
+  (`S` in `land.ts`, drawn in the shader with no textures: snow, ice, the spring's water, tiles and the clock's face
+  among them): the near isles, the far ones, the village and hamlets, their cloth (banners,
   bunting and awnings sway), and the mill's sails, the boat and the armillary sphere's three rings (their own meshes,
   moved in the frame).
 - Every house can be walked into: its wall has a doorway (its door stands open) and an inside face, and its room is in
   the village's mesh, furnished from its seed (`furnish()`: a hearth, a bed, a table, books, a painting, a lamp). An
   inside surface is its type plus `IN` and is lit by the room's lamps and a little of the day, not the sun. The walls
-  are the walker's `rings`, the ceiling its `ceils`. In the lighthouse you see in first person (a 2 m tower leaves the
+  are the walker's `rings`, the ceiling its `ceils`. A house's `style` gives it a snowy dome (Frostpeak) or a cone of
+  tiles (Haven); a `tall` one has a second row of windows and a board ceiling. In the lighthouse you see in first person (a 2 m tower leaves the
   camera's arm no room); its stair is 60 `levels` round a column, up through a hatch to the gallery.
 - Grass, flowers and leaves (`flora.ts`) work as the dome's do: tiles of blades that repeat round the eye, in chunks,
-  thinned and widened with distance, in clumps, under one gust field, lit through when the sun is behind them.
+  thinned and widened with distance, in clumps, under one gust field, lit through when the sun is behind them. The
+  grass is short and fine, a lawn more than a meadow: blades 8–40 cm tall and 2 cm wide, about 480 a square metre,
+  three triangles each, gone by 16 m (the ground's own colour carries it on), each blade a shade of its own, some dry,
+  dark at the roots.
 - The water (`water.ts`) is after water-world (MIT, `LICENSES/water-world.txt`): sum-of-sines slopes, rings where you
   wade, the bed seen by refraction against the map, absorption and scatter, lanterns' glints stretched down the water,
   and a mirror rendered at 0.35 of the screen (layer `REFLECT`) only within 220 m of the pond. Falls are curtains with
   drop streaks; one draw for them all. The pond is a lake now (12 m, with a jetty): nine koi swim in it, drawn in the
   water's own shader from a uniform array (`uFish`, moved by `swim()`; they flee you, and rise to make rings). E by the
   boat gets you in (W/S row, A/D turn, E ashore): it carries you, and stands you on a level that moves with it.
+  Mirrormere's lake is the same program in a sheet of its own with its own uniforms (`bodyUniforms()`): longer waves,
+  the drowned engine on its floor (`uLagoon`, the dial round the hub `uMosaic`), where falls land churned white
+  (`uFoot`, and `uRing` for the Halo's), glowing where it's stirred at night, its own fish; the mirror goes to
+  whichever water is near and in view (`uMirror`), and sees that region's meshes only (swapped in `isles.ts` as you
+  cross over). Mist off its falls is a `Sparks` (`mist`), kept out of the mirror: dim and additive, it'd read as dark.
 - The sky, the cloud sea and the puffs (`sky.ts`) are painted per pixel; puffs fade where the sea cuts them. The banks of
   cumulus on the horizon are a height field of billows baked at load (`bakeBanks()`, two rows, near and far) and lit
-  in the sky's shader. Lanterns and lit windows get a soft halo each (`life.ts`, one instanced draw).
+  in the sky's shader. Lanterns and lit windows get a soft halo each (`life.ts`, one instanced draw): drawn toward the
+  eye but shrunk to keep its size on screen, and faded out within 1–3 of its sizes, or it veils the view as you walk up
+  to it. Keep lights soft:
+  a lantern's glass (`S.glow`) sits under bloom's threshold and its glow is the halo, wide with no hard core; the fire's
+  heart is orange, not white; lamp decals 1.2–2.6.
 - The hour (`night.ts`) changes uniforms only: `atNight()` registers a uniform's night colour (and its dusk one), and
   `setNight(k, rain)` blends them day → dusk (k 0–0.45) → night, sets the sun's disc down and swings the shared `SUN`
   round under the horizon to the moon (so everything lit by the sun is moonlit, and its shadows
@@ -383,13 +424,47 @@ or looks through the telescope; Q fishes; N night, R rain, T lets time pass (als
   a 240 s day (day, sunset, night, dawn). In the console, `isles.hour(k)` jumps to an hour.
 - Rain (R: a 45 s shower): `setNight`'s `rain` greys every colour and dims the sun, `weather()` (`SKY_GLSL`) draws the
   overcast over the sky and its reflection, drops ring the lake, and `rain.ts` is 6000 streaks in a 34 m box wrapped
-  round the eye (one draw, camera-relative, hidden indoors). A shower that clears by day leaves a double rainbow.
-- Twelve villagers (`folk.ts`, the town's `Person`s and light models): five keep a place (the fisher on the jetty, the
-  miller, the keeper, the stallholder, the fiddler), seven walk a graph built from the paths and bridges (BFS), stop to
-  talk and face you; E talks (a line over their head). At night all but the keeper go to the fire and stand round it,
-  some dancing. The fire (village.ts: stones, logs, seat logs; `life.ts`'s flame billboards; embers are a `Sparks`)
-  lights the ring through a lamp decal that flickers; sky lanterns rise from it and the village at night, and
-  fireworks (the town's `Fireworks`) go up over the lake's east side every few seconds when it's clear.
+  round the eye (one draw, camera-relative, hidden indoors). A shower that clears by day leaves a double rainbow. At
+  Frostpeak the streaks are flakes (`uSnow`): always a few, many in a shower.
+- Who you are and who lives here (`folk.ts`): eight figures from Quaternius' free fantasy outfits and base characters
+  (CC0; `LICENSES/quaternius.txt`): a ranger (you, at first), a huntress, a villager, a farmer, an elder, a maid, a baker
+  and a lass. Each is one skinned mesh of 18–32k triangles with one atlas (colour 2048×1024, the rest 1024×512),
+  1.2–2.1 MB, made at the desk (an outfit, the head cut from a base body, eyes, brows, hair; the bones renamed to the
+  rig the gait drives), so `Suit.dress()` takes them as it takes the Grab3D ones. Tab goes through them (`ll-isle-char`);
+  the villagers are clones of the same eight (`loadIsleFolk()`), told apart by hair, colours and `uHue`; what they say
+  about you goes by which you are (`ABOUT`).
+- Seventy-two villagers (`folk.ts`, the town's `Person`s on the figures above), each of a region. Some keep a place and do
+  something there (the fisher, the miller, the keeper, stallholders, musicians, the woodcutter chopping, a reader, the
+  guard, the harbour master, two in the hot spring, the boat folk on their bows; `Person.arm` raises the arm for it);
+  some keep a beat (skaters round the ice, children chasing round the fire or the fountain, scaled to 0.72, dockhands,
+  a sweeper, swimmers in Mirrormere); the rest walk
+  a graph built from the paths and bridges (BFS). Two walkers who meet near you may stop and talk, and the pairs who
+  keep a place talk now and then: lines in turn over their heads (`talk.ts`'s `TALKS`, `PAIRS`; four bubbles at once).
+  At night all but a few go to their region's fire (Haven: the fountain; Mirrormere: the hub's) and stand round it, some dancing; the outer
+  isles' (`out`) stay where they are, as no way leads home from there. More than
+  230 m from the eye they wait where they are, unseen, and cost nothing. The fires (`village.ts`, `regions.ts`;
+  `life.ts`'s flame billboards; embers are a `Sparks`) light their rings through lamp decals that flicker; sky
+  lanterns rise from the village's at night, and fireworks (the town's `Fireworks`) go up far off, one every 5–14 s when
+  it's clear, from the Grove, the Observatory or a far isle (`FW_SPOTS`, 200–600 m): near and often, they made the
+  night busy. The hot spring steams and the fountain sprays (`Sparks` too).
+- E talks: a panel (`#talk`) with their name and what they do, what they say, five replies (1–5) and a box to type in
+  (a letter starts typing; Enter says it). Typed words are matched by keywords to an answer (`answer()` in `talk.ts`:
+  places, news, weather, the night, jokes, help, thanks, goodbye), no model behind it. You stand still while it's open;
+  E or Esc leaves. `input.ts` ignores keys typed into a text box.
+- Your magic (`spells.ts`): a bar of eight spells (`#spells`, 1–8 or the wheel), cast with a click at the middle of the
+  view (the `#reticle`): Starbolt (the town's bolts), Thunder (lightning out of the sky: a fractal path of sparks,
+  struck three times, a shockwave, the screen flashed), Starfall (fourteen meteors trailing fire from beyond the mark),
+  Skyhook (the telekinetic beam to what you aim at, and you hauled along it, swinging under it: isle to isle), Levitate
+  (everyone there floats up turning over for six to eight seconds; you, near it, go light: g 1.6), Frost (a pillar of
+  ice out of the ground or the water that takes you up with it), Bounceshroom (a mushroom whose cap throws you 13 m:
+  `Level.bounce` and `walker.onBounce`), Vortex (a black hole that drags everyone in for 3.5 s, then bursts); Q blinks,
+  X slams (the walker's). Its light is the town's `Magic` (`fx/magic.ts`: sparks, orbs, the beam, the shockwave: its
+  three programs warmed at load), in your figure's colours. Pillars and mushrooms are a pool of twelve meshes on two
+  shared geometries, each a `Level` and a disc (pushed into `WalkWorld.levels` and `discs`; parked with `y: NaN`), gone
+  after a minute. What a spell hits is `solid()` (the ground, `boxes`, `discs`, people) or water; the villagers it
+  throws, floats or drags in (`IsleFolk.throwAt`, `pull`) fly with their own gravity and tumble, say so (`FLUNG`,
+  `FLOATING`, `LANDED` in `talk.ts`) and go back to what they were doing; out over the clouds, they're put back where
+  they were thrown from. Its JavaScript is about 0.35 ms a frame in a storm of spells.
 - The Observatory can be walked into: a star-chart dome inside (`S.chart`), a desk, a globe, books, and the telescope
   through the slit. E at its eyepiece looks through it (the camera leaves for the dome's top, the field narrows, a
   `#scope` vignette): the ringed planet by day, and at night A/D swaps to the moon (the exposure stopped down).
@@ -398,9 +473,14 @@ or looks through the telescope; Q fishes; N night, R rain, T lets time pass (als
   while it's out of the water).
 - Sound (`sound.ts`'s Isles section, all synthesized, one `isles()` call a frame): wind by height, the lake lapping,
   the falls, the fire's roar and crackle, rain, birds by day, crickets, an owl and frogs by night, footsteps by
-  surface, oars and splashes; the band (`radio(…, true)`) plays at the tent by day and the fire by night.
-- At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room: 57–80 draws,
-  3.6–5.1M triangles, 36 programs, no frame over 17 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
+  surface, oars and splashes; the band (`radio(…, true)`) plays at the tent and Haven's plaza by day and the fires and
+  the fountain by night.
+- At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room: 60–90 draws,
+  2.9–4.1M triangles (the most at the start, both regions in view), 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
+  plaza 57–89 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
+pass (the frame, its mirror, both cascades, as the village's start now counts 5.4M): 64–145 draws and 5.4M triangles,
+the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
+  so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
 
 ### Per-frame code
 

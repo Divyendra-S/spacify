@@ -4,16 +4,15 @@ import { K, airUniforms } from '../city/air'
 import { Lamps } from '../render/lamps'
 import { Shadows, castShadows } from '../render/shadows'
 import { Walker, type WalkInput, type WalkWorld } from '../people/walker'
-import { CAST, castIndex, remember } from '../people/cast'
 import { loadSuitModel } from '../people/suit'
 import type { Cistern } from '../base/cistern'
 import { Controls } from '../input'
 import { Perf } from '../perf'
 import { sound } from '../audio/sound'
-import { loadFolk, type Person } from '../city/folk'
+import { type Person } from '../city/folk'
 import { Fireworks, Sparks } from '../fx/fireworks'
 import { SUN, dusk } from './look'
-import { BRIDGES, FIRE, JETTY, MARKET_SQ, PLAZA, POND, SCOPE, SPAWN, STREAM, TENT, bakeMap, boxes, deckAt, discs, groundY, mapAt } from './shape'
+import { BARGE, BRIDGES, FAR, FROST, GROVE, HALO, HAVEN, JETTY, LAKE, LAKE_W, OUTFLOW, POND, REGIONS, SCOPE, SKIES, SPOUT, SQUARES, STARS, STREAM, TENT, bakeMap, boxes, deckAt, discs, groundY, inIsle, mapAt, regionOf, useRegion, type Region } from './shape'
 import type { Level } from '../people/walker'
 import { Kit, S, buildLand, isleMaterial } from './land'
 import { buildVillage } from './village'
@@ -22,8 +21,11 @@ import { REFLECT, buildWater } from './water'
 import { buildSky } from './sky'
 import { buildLife } from './life'
 import { MOON, PLANET, nightPalette, nightUniforms, setNight } from './night'
-import { IsleFolk } from './folk'
+import { ISLE_CAST as CAST, IsleFolk, isleCastIndex, loadIsleFolk, rememberIsle } from './folk'
 import { buildRain } from './rain'
+import { makeAtlas } from './atlas'
+import { Spells } from './spells'
+import type { Topic } from './talk'
 
 // The Isles (AGENTS.md "The Isles"): `?isles` in the URL. A village on a rock afloat over a sea of cloud, an hour
 // before sunset, to walk round as one of the five figures (or fly: F). Its own small loop, on the game's renderer and
@@ -36,33 +38,38 @@ const ss = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
+const FW_SPOTS = [GROVE, STARS, ...FAR.slice(1, 6), SKIES[1]]
+
 export async function startIsles(say: (s: string) => Promise<void>) {
-  const folkModels = loadFolk() // (about 9 MB: start it first)
+  const folkModels = loadIsleFolk() // (about 12 MB: start it first)
   dusk()
   nightPalette(renderer)
   await say('Raising the isles…')
-  const map = bakeMap()
-  const solid = isleMaterial(map), both = isleMaterial(map, THREE.DoubleSide)
+  for (const r of REGIONS) bakeMap(r)
+  useRegion(REGIONS[0])
+  const solid = isleMaterial(), both = isleMaterial(THREE.DoubleSide)
   const land = buildLand(solid)
   await say('Building the village…')
   const v = buildVillage()
-  const village = v.kit.mesh(solid), cloth = v.cloth.mesh(both), sails = v.sails.mesh(both), boat = v.boat.mesh(both)
+  // (each region's own meshes: the village's first)
+  const villages = v.kits.map(k => k.mesh(solid)), cloths = v.cloths.map(k => k.mesh(both))
+  const village = villages[0], cloth = cloths[0], sails = v.sails.mesh(both), boat = v.boat.mesh(both)
   const orrery = v.orrery.map(k => k.mesh(both))
+  const ship = v.ship.mesh(both)
+  ship.matrixAutoUpdate = false
   await say('Sowing the meadow…')
-  const flora = buildFlora(map, v)
-  const water = buildWater(map)
+  const flora = buildFlora(v)
+  const water = buildWater()
   const sky = buildSky(v.beacon)
-  const life = buildLife(v.glows, v.fireAt)
+  const life = buildLife(v.glows, [v.fireAt, ...v.fires])
   const rain = buildRain()
-  root.add(land.near, land.far, village, cloth, sails, boat, ...orrery, flora.group, water.pond, water.falls, sky.sea, sky.cloud, sky.beams, sky.sweep, life.group)
+  const lands = land.regions
+  root.add(land.far, ...lands.flatMap(r => [r.near, r.lo]), ...villages, ...cloths, sails, boat, ship, ...orrery, flora.group, water.pond, water.lake, water.falls, sky.sea, sky.cloud, sky.beams, sky.sweep, life.group)
   scene.add(sky.dome, rain)
-  castShadows(land.near)
-  castShadows(village)
-  castShadows(cloth)
-  castShadows(sails)
-  castShadows(boat)
-  // (what the pond's mirror sees)
-  for (const m of [village, cloth, land.far, flora.leaves, boat]) m.layers.enable(REFLECT)
+  for (const m of [...lands.map(r => r.near), ...villages, ...cloths, sails, boat, ship]) castShadows(m)
+  // (what the mirror sees: by the pond, the village; by Mirrormere, its own; swapped as you cross over)
+  const pondSees = [village, cloth, boat], lakeSees = [villages[3], cloths[3], land.regions[3].near]
+  for (const m of [...pondSees, land.far, flora.leaves, water.falls.children[0]]) m.layers.enable(REFLECT)
 
   // a koi out of the water (leaping, or caught), and the fishing tackle: a rod, its line, the float
   const koi = v.koi.mesh(both)
@@ -77,13 +84,15 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
   const lamps = new Lamps()
   for (const l of v.lamps) lamps.add(root, l.p, l.color, l.intensity, l.reach)
-  // the fire's light, flickering
+  // the fires' light, flickering
   let flick = 1
-  lamps.add(root, v.fireAt.clone().setY(v.fireAt.y + 0.8), new THREE.Color(1.0, 0.52, 0.2), 3.4, 12, () => flick)
+  const fires = [v.fireAt, ...v.fires]
+  for (const f of fires) lamps.add(root, f.clone().setY(f.y + 0.8), new THREE.Color(1.0, 0.5, 0.2), 2.4, 12, () => flick)
   const shadows = new Shadows(SUN)
   shadows.warm(renderer)
   // the fire's embers, and fireworks over the lake at night (fx/fireworks.ts: the town's)
   const embers = new Sparks(root, 1024)
+  const mist = new Sparks(root, 2048) // (the spray and mist off Mirrormere's falls, its spout, a splash; not mirrored: dim and additive, it'd read as dark)
   const fireworks = new Fireworks(root, lamps)
   embers.points.layers.enable(REFLECT)
   fireworks.sparks.points.layers.enable(REFLECT)
@@ -97,7 +106,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   await say('Waking up…')
   const walker = new Walker()
   root.add(walker.suit.group)
-  let who = castIndex()
+  let who = isleCastIndex()
   const dress = async (i: number) => {
     const model = await loadSuitModel(CAST[i].url).catch(e => (console.error('the figure model failed to load:', e), null))
     if (!model) return
@@ -107,11 +116,18 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     folk.you = CAST[i].id
   }
   await dress(who)
-  const start = () => walker.place(new THREE.Vector3(SPAWN.x, groundY(SPAWN.x, 0, SPAWN.z) + 0.05, SPAWN.z), SPAWN.yaw)
-  start()
+  // (where you come in: the start of a region's way in)
+  const goTo = (r: Region) => walker.place(new THREE.Vector3(r.spawn.x, groundY(r.spawn.x, 0, r.spawn.z) + 0.05, r.spawn.z), r.spawn.yaw)
+  const start = () => goTo(regionOf(walker.pos.x, walker.pos.z))
+  goTo(REGIONS[0])
   const nowhere = { walls: [], discs: [], floors: [], holes: [] } as unknown as Cistern
   const walkWorld: WalkWorld = { g: G, groundY, cistern: nowhere, extra: [], boxes, more: discs, rocks: { discs: [], count: 0 }, pressurised: false, levels: v.levels, rings: v.rings, ceils: v.ceils, jump: 4.6 }
   const walkInput: WalkInput = { fwd: 0, right: 0, fast: false, slow: false, jump: false, hold: false, look: new THREE.Vector2() }
+  // your magic (spells.ts): the bar of spells, a click casts; Q blinks, X slams
+  const spells = new Spells(root, lamps, solid, walker, walkWorld, folk, water.level, (x, z, s) => water.ripple(x, z, s, now))
+  spells.magic.colours(CAST[who].aura, CAST[who].aura2)
+  walker.onSlam = v => spells.slammed(Math.min(1, v / 24))
+  spells.say('You have magic: <b>click</b> casts the spell picked here (<b>1–8</b> or the wheel) · <b>Q</b> blink · <b>X</b> slam', 12)
 
   // ---- warm every program against the frame's own target (AGENTS.md: nothing compiles after load), then one frame:
   // what's hidden until it's needed is shown for it (three compiles only what's visible)
@@ -121,16 +137,23 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   walker.camera(camWorld, camQuat)
   root.position.copy(camWorld).negate()
   camera.quaternion.copy(camQuat)
-  const later = [koi, rod, line, float, rain, embers.points, fireworks.sparks.points]
+  const later = [koi, rod, line, float, rain, embers.points, mist.points, fireworks.sparks.points]
   for (const m of later) m.visible = true
   folk.warm(true)
+  spells.warm(true)
   scene.updateMatrixWorld()
   renderer.setRenderTarget(composer.readBuffer)
   await renderer.compileAsync(scene, camera)
   renderer.setRenderTarget(null)
+  // (and every region's map and meshes go to the GPU now, not the first time you travel there)
+  for (const r of REGIONS) renderer.initTexture(r.tex!)
+  const everywhere = [...lands.flatMap(l => [l.near, l.lo]), ...villages, ...cloths, ship, water.lake]
+  for (const m of everywhere) (m.visible = true), (m.frustumCulled = false)
   composer.render(0)
+  for (const m of everywhere) m.frustumCulled = true
   for (const m of later) m.visible = false
   folk.warm(false)
+  spells.warm(false)
 
   // ---- the page
   $('loadtext').textContent = ''
@@ -160,13 +183,17 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   document.body.appendChild(bar)
   const kbd = (s: string) => `<kbd>${s}</kbd>`
-  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
+  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below &nbsp;${kbd('1')}–${kbd('8')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
   $('loading').classList.add('gone')
   const pause = $('pause')
   const controls = new Controls(renderer.domElement)
   controls.onLock = locked => pause.classList.toggle('off', locked)
   pause.addEventListener('click', () => controls.lock())
-  renderer.domElement.addEventListener('click', () => controls.lock())
+  renderer.domElement.addEventListener('click', () => {
+    if (controls.locked && !scope.on && !talkWith) spells.cast()
+    controls.lock()
+  })
+  addEventListener('wheel', e => controls.locked && !scope.on && spells.pick(spells.sel + Math.sign(e.deltaY)))
   // the telescope's view: a round eyepiece
   const scopeEl = document.createElement('div')
   scopeEl.id = 'scope'
@@ -178,12 +205,13 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const stepKind = () => {
     const p = walker.pos, g = groundY(p.x, p.y, p.z)
     if (p.y - g > 0.04 || BRIDGES.some(b => deckAt(b, p.x, p.z) > -Infinity && Math.abs(deckAt(b, p.x, p.z) - p.y) < 0.3)) return 1
-    if (Math.hypot(p.x - PLAZA.x, p.z - PLAZA.z) < PLAZA.r || Math.hypot(p.x - MARKET_SQ.x, p.z - MARKET_SQ.z) < MARKET_SQ.r || mapAt(p.x, p.z, _map)[1] > 0.6) return 2
+    if (SQUARES.some(q => Math.hypot(p.x - q.x, p.z - q.z) < q.r) || mapAt(p.x, p.z, _map)[1] > 0.6) return 2
     return 0
   }
   const _map = [0, 0, 0, 0]
   walker.onStep = st => sound.footstep(stepKind(), st)
-  walker.onLand = v => sound.land(v * 0.5)
+  let landV = 0
+  walker.onLand = v => (sound.land(v * 0.5), (landV = v))
   walker.onJump = () => sound.jump()
 
   // ---- the boat: E by it gets you in (you stand in it; W/S row, A/D turn), E again puts you ashore
@@ -249,14 +277,74 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     } else if (fish.state === 2) (fish.state = 0), tell('Reeled in.')
   }
 
-  // ---- the people talk: E; their line over their head
-  const bubble = $('bubble')
-  let bubbleBy: Person | null = null, bubbleT = 0, bubbleOn = false, bx = -1, by = -1
+  // ---- the people talk: a line over the speaker's head (a few at once: they talk to each other)
+  const bubbles = Array.from({ length: 4 }, () => {
+    const el = document.createElement('div')
+    el.className = 'hud bubble'
+    document.body.appendChild(el)
+    return { el, by: null as Person | null, t: 0, on: false, x: -1, y: -1 }
+  })
   folk.onSay = (p, s) => {
-    bubbleBy = p
-    bubbleT = 2.4 + s.length * 0.05
-    bubble.innerHTML = `<b>${p.name}</b>${s}`
+    const b = bubbles.find(b => b.by === p) ?? bubbles.reduce((a, b) => (b.t < a.t ? b : a))
+    b.by = p
+    b.t = 2.4 + s.length * 0.05
+    b.el.innerHTML = `<b>${p.name}</b>${s}`
   }
+  // and E opens a talk with one: who they are, what they say; replies to pick (1–5), or type your own
+  const talk = document.createElement('div')
+  talk.id = 'talk'
+  talk.className = 'hud'
+  talk.innerHTML = '<b></b><span></span><i></i><p></p><div class="tk-opts"></div><input maxlength="140" placeholder="Type to say something, Enter to say it · E or Esc to leave">'
+  document.body.appendChild(talk)
+  const [tkName, tkRole, tkYou, tkLine, tkOpts] = [...talk.children] as HTMLElement[], tkIn = talk.querySelector('input')!
+  const REPLIES: [Topic, string][] = [['who', 'Who are you?'], ['job', 'What do you do?'], ['around', "What's there to see?"], ['news', 'Any news?'], ['bye', 'Goodbye']]
+  let talkWith: Person | null = null
+  const closeTalk = () => {
+    talkWith = null
+    folk.talkTo(null)
+    talk.classList.remove('on')
+    tkIn.blur()
+  }
+  const reply = (q: string, said = '') => {
+    if (!talkWith) return
+    const a = folk.answer(talkWith, q)
+    tkYou.textContent = said && `You: ${said}`
+    tkLine.textContent = a.line
+    if (a.bye) setTimeout(() => talkWith && closeTalk(), 1400)
+  }
+  const openTalk = (p: Person) => {
+    talkWith = p
+    folk.talkTo(p)
+    tkName.textContent = p.name
+    tkRole.textContent = folk.role(p)
+    reply('hello')
+    tkIn.value = ''
+    talk.classList.add('on')
+    document.exitPointerLock?.()
+  }
+  REPLIES.forEach(([t, s], i) => {
+    const b = document.createElement('button')
+    b.className = 'isbtn'
+    b.innerHTML = `${s}<kbd>${i + 1}</kbd>`
+    b.addEventListener('click', () => reply(t, s))
+    tkOpts.appendChild(b)
+  })
+  tkIn.addEventListener('keydown', e => {
+    e.stopPropagation()
+    if (e.key === 'Escape') closeTalk()
+    if (e.key === 'Enter' && tkIn.value.trim()) reply(tkIn.value, tkIn.value.trim()), (tkIn.value = '')
+  })
+
+  const flash = $('flash')
+  spells.onFlash = k => flash.animate([{ opacity: k }, { opacity: 0 }], { duration: 350, easing: 'ease-out' })
+  // ---- the map, and travel: to a stop, out of the boat and off the telescope, the screen flashing
+  const atlas = makeAtlas(s => {
+    if (rowing.aboard) rowing.aboard = false
+    if (scope.on) scopeKey()
+    if (walker.flying) walker.toggleFly()
+    walker.place(new THREE.Vector3(s.x, groundY(s.x, 0, s.z) + 0.05, s.z), s.yaw)
+    flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1400, easing: 'ease-out' })
+  })
 
   // ---- keys
   const prompt = $('prompt')
@@ -270,42 +358,62 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   labels()
   addEventListener('keydown', e => {
+    // (talking: E or Esc leaves, 1–5 reply, a letter starts typing)
+    if (talkWith) {
+      if (e.code === 'KeyE' || e.code === 'Escape') closeTalk()
+      else if (/^Digit[1-5]$/.test(e.code)) reply(...REPLIES[+e.code[5] - 1])
+      else if (/^Key[A-Z]$/.test(e.code)) tkIn.focus()
+      return
+    }
     if (e.code === 'KeyE') {
       if (scope.on) scopeKey()
       else if (rowing.aboard || nearBoat()) boatKey()
       else if (nearScope()) scopeKey()
       else {
         const p = folk.nearest(walker.pos, fwdFlat.set(-Math.sin(walker.camYaw), 0, -Math.cos(walker.camYaw)))
-        if (p) folk.chat(p)
+        if (p) openTalk(p)
       }
     }
-    if (e.code === 'KeyQ') fishKey()
+    if (e.code === 'KeyQ' && !scope.on) fish.state || canFish() ? fishKey() : spells.blink()
+    if (e.code === 'KeyX' && !scope.on) spells.slam()
     if (e.code === 'Space') walkInput.jump = true
     if (e.code === 'KeyF' && !scope.on) walker.toggleFly()
     if (e.code === 'KeyV') walker.toggleView()
     if (e.code === 'KeyH') document.body.classList.toggle('clean')
     if (e.code === 'KeyP') document.body.classList.toggle('perf')
-    if (e.code === 'KeyM') sound.toggleMute()
+    if (e.code === 'KeyK') sound.toggleMute()
+    if (e.code === 'KeyM') atlas.toggle()
+    if (atlas.open && /^Digit[0-9]$/.test(e.code)) atlas.go((Number(e.code[5]) + 9) % 10)
+    else if (/^Digit[1-8]$/.test(e.code)) spells.pick(Number(e.code[5]) - 1)
     if (e.code === 'KeyN' || e.code === 'KeyR' || e.code === 'KeyT') act(e.code)
     if (scope.on && (e.code === 'KeyA' || e.code === 'KeyD') && nightK > 0.6) (scope.target = 1 - scope.target), (scope.yaw = scope.pitch = 0)
     if (e.code === 'Tab' && !busy) {
       busy = true
       who = (who + 1) % CAST.length
-      remember(who)
-      dress(who).finally(() => (busy = false))
+      rememberIsle(who)
+      dress(who).finally(() => ((busy = false), spells.magic.colours(CAST[who].aura, CAST[who].aura2)))
     }
   })
   const perf = new Perf(renderer)
-  Object.assign(window, { renderer, scene, walker, perf, quality, isles: { land, village, flora, water, sky, life, lamps, groundY, folk, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()) } })
+  Object.assign(window, { renderer, scene, walker, perf, quality, spells, isles: { land, village, flora, water, lake: water.lake, sky, life, lamps, groundY, folk, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()) } })
 
   // ---- the frame
   const look = { x: 0, y: 0 }
   const view = new THREE.Frustum(), _m = new THREE.Matrix4(), fwd = new THREE.Vector3(), _s = new THREE.Vector2()
   const _q = new THREE.Quaternion(), _e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), _v = new THREE.Vector3(), _w = new THREE.Vector3(), _u = new THREE.Vector3()
   const UP = new THREE.Vector3(0, 1, 0), _zero = new THREE.Vector3()
-  const EMBER = new THREE.Color(1.0, 0.42, 0.1)
+  const EMBER = new THREE.Color(1.0, 0.42, 0.1), STEAM = new THREE.Color(0.9, 0.93, 1.0), SPRAY = new THREE.Color(0.75, 0.9, 1.0)
   let promptOn = '', towerEye = false, fov = camera.fov
-  const flash = $('flash')
+  const spout = { on: false, t: 0, T: 0, vy: 0, p0: new THREE.Vector3(), p1: new THREE.Vector3() }
+  const feet = (water.lake.material as THREE.ShaderMaterial).uniforms.uFoot.value as THREE.Vector4[]
+  const BAND_BARGE = { x: BARGE.x0 + 3, z: BARGE.z1 - 3 }
+  const TEMPLE = FAR.find(s => s.ruin === 'temple')!
+  let gateSide = 0
+  let here = REGIONS[0], startedAt = performance.now() / 1000
+  const FROST_C = REGIONS[1]
+  // the airship that goes round the regions: a loop through the three, high over the clouds
+  const route = new THREE.CatmullRomCurve3([[120, 110, 160], [HAVEN.x - 100, 100, HAVEN.z - 150], [HAVEN.x + 180, 110, HAVEN.z + 20], [HAVEN.x + 20, 120, HAVEN.z + 200], [250, 140, 520], [-350, 130, 300], [FROST.x - 100, 150, FROST.z + 260], [FROST.x - 230, 170, FROST.z - 60], [FROST.x + 20, 180, FROST.z - 260], [-150, 140, -300]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'centripetal')
+  const routeLen = route.getLength(), _tan = new THREE.Vector3()
   let last = 0, frames = 0, ripT = 0, wasIn = false, wasGrounded = true, fpsT = 0, fpsN = 0, emberN = 0, fwT = 6, leapT = 6, lastSky = -1
   const leap = { on: false, i: 0, t: 0, x: 0, z: 0, h: 0 }
   renderer.setAnimationLoop(t => {
@@ -326,6 +434,12 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     walkInput.hold = k('Space') > 0
     walkInput.slow = k('KeyC') > 0
     controls.take(look)
+    if (talkWith) {
+      // (in a talk you stand still; walk off, or they're carried off, and it ends)
+      walkInput.fwd = walkInput.right = 0
+      walkInput.jump = walkInput.hold = false
+      if (Math.hypot(talkWith.pos.x - walker.pos.x, talkWith.pos.z - walker.pos.z) > 5) closeTalk()
+    }
     if (scope.on) {
       // (at the eyepiece: the mouse moves the telescope a little, not you)
       scope.yaw = THREE.MathUtils.clamp(scope.yaw - look.x * 0.4, -0.25, 0.25)
@@ -362,6 +476,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     deck.cz = rowing.z
     walker.update(walkInput, dt, walkWorld)
     if (rowing.aboard && Math.hypot(walker.pos.x - rowing.x, walker.pos.z - rowing.z) > 1.6) rowing.aboard = false // (jumped out)
+    spells.update(dt, camWorld, fwd)
     // in the lighthouse, you see through your own eyes (the camera's arm has no room)
     const tw = v.tower, inTower = Math.hypot(walker.pos.x - tw.x, walker.pos.z - tw.z) < 2.2 && walker.pos.y > tw.y - 0.5 && walker.pos.y < tw.y + 13.1
     if (inTower && !walker.firstPerson) (walker.firstPerson = true), (towerEye = true)
@@ -371,12 +486,41 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       start()
       flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1600, easing: 'ease-out' })
     }
-    // wading: rings round your feet as you go, and a splash as you land in it
-    const p = walker.pos, deep = water.level - groundY(p.x, p.y, p.z)
-    const inWater = deep > 0.03 && p.y < water.level + 0.15 && Math.hypot(p.x - POND.x, p.z - POND.z) < POND.r + 3 + Math.hypot(STREAM.x1 - POND.x, STREAM.z1 - POND.z)
+    // Mirrormere's spout: step in and it throws you up onto the isle over it (a set arc: up, over, down onto its top)
+    const p = walker.pos
+    if (!spout.on && !walker.flying && Math.hypot(p.x - SPOUT.x, p.z - SPOUT.z) < 2.2 && p.y < LAKE_W + 1.5) {
+      const s = SPOUT.to, a = Math.atan2(SPOUT.z - s.z, SPOUT.x - s.x), tx = s.x + Math.cos(a) * s.r * 0.3, tz = s.z + Math.sin(a) * s.r * 0.3
+      spout.p0.copy(p)
+      spout.p1.set(tx, groundY(tx, 999, tz), tz)
+      spout.vy = Math.sqrt(2 * G * (spout.p1.y + 7 - p.y))
+      spout.T = spout.vy / G + Math.sqrt(14 / G)
+      spout.t = 0
+      spout.on = true
+      sound.whoosh(1)
+      sound.splash(0.9)
+      water.ripple(p.x, p.z, 1.5, time)
+    }
+    if (spout.on) {
+      const k = Math.min((spout.t += dt), spout.T), f = k / spout.T
+      p.set(spout.p0.x + (spout.p1.x - spout.p0.x) * f, spout.p0.y + spout.vy * k - 0.5 * G * k * k, spout.p0.z + (spout.p1.z - spout.p0.z) * f)
+      walker.vel.set((spout.p1.x - spout.p0.x) / spout.T, spout.vy - G * k, (spout.p1.z - spout.p0.z) / spout.T)
+      if (k >= spout.T || walker.flying) spout.on = false
+      if (spout.t < 1.2) for (let i = 0; i < 3; i++) mist.spark(p.x + (Math.random() - 0.5) * 0.8, p.y - 0.5, p.z + (Math.random() - 0.5) * 0.8, (Math.random() - 0.5) * 1.5, -2 - Math.random() * 3, (Math.random() - 0.5) * 1.5, 1.2, 0.06 + Math.random() * 0.05, 1, SPRAY, 0.9)
+    }
+    // wading: rings round your feet as you go, and a splash as you land in it (a big one, from high up)
+    const level = inIsle(LAKE, p.x, p.z) ? LAKE_W : water.level, deep = level - groundY(p.x, p.y, p.z)
+    const inWater = deep > 0.03 && p.y < level + 0.15 && (level === LAKE_W || Math.hypot(p.x - POND.x, p.z - POND.z) < POND.r + 3 + Math.hypot(STREAM.x1 - POND.x, STREAM.z1 - POND.z))
     const speed = Math.hypot(walker.vel.x, walker.vel.z)
-    if (inWater && ((!wasGrounded && walker.grounded) || !wasIn)) water.ripple(p.x, p.z, 1.3, time), sound.splash(0.55)
-    else if (inWater && speed > 0.4 && (ripT -= dt) < 0) (ripT = 0.32), water.ripple(p.x, p.z, 0.75, time)
+    if (inWater && ((!wasGrounded && walker.grounded) || !wasIn)) {
+      const big = Math.min(1, landV / 18)
+      water.ripple(p.x, p.z, 1.3 + big * 1.5, time)
+      sound.splash(0.55 + big * 0.45)
+      for (let i = 0; i < 40 * big; i++) {
+        const a = Math.random() * 6.283, h = 1 + Math.random() * 3 * big
+        mist.spark(p.x, level + 0.1, p.z, Math.cos(a) * h, 3 + Math.random() * 8 * big, Math.sin(a) * h, 1.0 + Math.random() * 0.6, 0.05 + Math.random() * 0.06, 1, SPRAY, 1)
+      }
+      landV = 0
+    } else if (inWater && speed > 0.4 && (ripT -= dt) < 0) (ripT = 0.32), water.ripple(p.x, p.z, 0.75, time)
     wasIn = inWater
     wasGrounded = walker.grounded
 
@@ -409,6 +553,9 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // the camera: it stays at the origin, the world moves
     scope.k += ((scope.on ? 1 : 0) - scope.k) * Math.min(1, dt * 6)
     walker.camera(camWorld, camQuat, dt)
+    if (spells.magic.shake > 0) camWorld.add(_u.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spells.magic.shake * 2))
+    // (your edges glow in your magic's colour as you fly or cast)
+    ;(walker.suit.material.uniforms.uAura.value as THREE.Color).copy(spells.magic.aura).multiplyScalar((0.12 * (walker.flying ? 1 : 0) + 0.3 * walker.aim) * K * 0.7)
     if (scope.on) {
       // (through the telescope: from up its tube, at the planet or the moon)
       const aim = scope.target ? MOON : PLANET
@@ -419,7 +566,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       camQuat.setFromRotationMatrix(_m)
       camWorld.copy(scopeTop)
     }
-    const wantFov = scope.on ? (scope.target ? 8 : 26) : 62
+    const wantFov = scope.on ? (scope.target ? 8 : 15) : 62
     if (fov !== wantFov) {
       fov += (wantFov - fov) * Math.min(1, dt * 5)
       if (Math.abs(fov - wantFov) < 0.02) fov = wantFov
@@ -428,6 +575,30 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
     scopeEl.style.opacity = String(scope.k > 0.02 ? Math.min(1, scope.k * 1.4) : 0)
     root.position.copy(camWorld).negate()
+    // (the eye's region's map is the one read; each region's ground fine near, coarse from afar)
+    const reg = regionOf(camWorld.x, camWorld.z)
+    if (reg !== here) {
+      here = reg
+      useRegion(reg)
+      for (const m of pondSees) m.layers[reg.id === 'lake' ? 'disable' : 'enable'](REFLECT)
+      for (const m of lakeSees) m.layers[reg.id === 'lake' ? 'enable' : 'disable'](REFLECT)
+    }
+    for (const l of lands) {
+      const near = Math.hypot(camWorld.x - l.region.x, camWorld.z - l.region.z) < 420
+      l.near.visible = near
+      l.lo.visible = !near
+    }
+    // the old temple's gate: walk through it and it takes you to one of the map's stops (never back to itself)
+    {
+      const side = walker.pos.z - TEMPLE.z
+      if (Math.abs(walker.pos.x - TEMPLE.x) < 3 && Math.abs(side) < 1.2 && walker.pos.y < TEMPLE.y + 6) {
+        if (gateSide && Math.sign(side) !== Math.sign(gateSide)) sound.blink(), atlas.go(Math.floor(Math.random() * 9))
+        gateSide = side
+      } else gateSide = 0
+    }
+    atlas.where.x = walker.pos.x
+    atlas.where.z = walker.pos.z
+    atlas.where.yaw = walker.camYaw
     camera.position.set(0, 0, 0)
     camera.quaternion.copy(camQuat)
     camera.updateMatrixWorld()
@@ -452,16 +623,63 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // the fire: its light flickering, its embers going up
     flick = 0.82 + 0.1 * Math.sin(time * 13.7) * Math.sin(time * 7.3 + 1) + 0.08 * Math.sin(time * 23.1)
     for (emberN += dt * 22; emberN >= 1; emberN--) {
-      const a = Math.random() * 6.283, r = Math.random() * 0.35
-      embers.spark(v.fireAt.x + Math.cos(a) * r, v.fireAt.y + 0.3, v.fireAt.z + Math.sin(a) * r, (Math.random() - 0.5) * 0.8, 2.2 + Math.random() * 2.5, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 2.2, 0.045 + Math.random() * 0.03, 4, EMBER, 7 + Math.random() * 6)
+      for (const f of fires) {
+        if (Math.abs(f.x - camWorld.x) + Math.abs(f.z - camWorld.z) > 160) continue
+        const a = Math.random() * 6.283, r = Math.random() * 0.35
+        embers.spark(f.x + Math.cos(a) * r, f.y + 0.3, f.z + Math.sin(a) * r, (Math.random() - 0.5) * 0.8, 2.2 + Math.random() * 2.5, (Math.random() - 0.5) * 0.8, 1.6 + Math.random() * 2.2, 0.035 + Math.random() * 0.025, 4, EMBER, 2.2 + Math.random() * 2.2)
+      }
+      // the hot spring's steam, curling up; the fountain's spray
+      for (const st of v.steam) {
+        if (Math.abs(st.x - camWorld.x) + Math.abs(st.z - camWorld.z) > 160) continue
+        const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * 4.2
+        embers.spark(st.x + Math.cos(a) * r, st.y + 0.1, st.z + Math.sin(a) * r, (Math.random() - 0.5) * 0.3, 0.5 + Math.random() * 0.4, (Math.random() - 0.5) * 0.3, 2.5 + Math.random() * 2, 0.45 + Math.random() * 0.35, 4, STEAM, (0.1 + Math.random() * 0.08) * (1 - 0.6 * night))
+      }
+      // Mirrormere's falls: mist boiling up where each lands, spray thrown out; the spout's jet
+      if (Math.abs(LAKE.x - camWorld.x) + Math.abs(LAKE.z - camWorld.z) < 400) {
+        for (let i = 0; i < 3; i++) {
+          const f = feet[i]
+          for (let k = 0; k < 2; k++) {
+            const a = Math.random() * 6.283, r = Math.sqrt(Math.random()) * f.z * 1.2
+            mist.spark(f.x + Math.cos(a) * r, LAKE_W + 0.3, f.y + Math.sin(a) * r, Math.cos(a) * 0.8, 0.6 + Math.random() * 1.2, Math.sin(a) * 0.8, 2.5 + Math.random() * 2, 0.9 + Math.random() * 0.9, 4, STEAM, (0.07 + Math.random() * 0.05) * (1 - 0.6 * night))
+          }
+          const a = Math.random() * 6.283, h = 2 + Math.random() * 3
+          mist.spark(f.x + Math.cos(a) * f.z * 0.6, LAKE_W + 0.2, f.y + Math.sin(a) * f.z * 0.6, Math.cos(a) * h, 2.5 + Math.random() * 3.5, Math.sin(a) * h, 1.1 + Math.random() * 0.4, 0.05 + Math.random() * 0.04, 1, SPRAY, 0.8)
+        }
+        // (the Halo's round fall: mist boiling up all round its foot)
+        for (let k = 0; k < 4; k++) {
+          const a = Math.random() * 6.283, rr = HALO.R + 1.6 + (Math.random() - 0.5) * 2.5
+          mist.spark(HALO.x + Math.cos(a) * rr, LAKE_W + 0.3, HALO.z + Math.sin(a) * rr, Math.cos(a) * 0.7, 0.6 + Math.random() * 1.4, Math.sin(a) * 0.7, 2.5 + Math.random() * 2, 1.0 + Math.random() * 1.0, 4, STEAM, (0.07 + Math.random() * 0.05) * (1 - 0.6 * night))
+        }
+        for (let k = 0; k < 4; k++) {
+          const a = Math.random() * 6.283, h = Math.random() * 0.7
+          mist.spark(SPOUT.x + Math.cos(a) * 0.4, LAKE_W + 0.1, SPOUT.z + Math.sin(a) * 0.4, Math.cos(a) * h, 9 + Math.random() * 5, Math.sin(a) * h, 1.6 + Math.random() * 0.5, 0.06 + Math.random() * 0.05, 1, SPRAY, 1.0)
+        }
+      }
+      for (const sp of v.sprays) {
+        if (Math.abs(sp.x - camWorld.x) + Math.abs(sp.z - camWorld.z) > 120) continue
+        for (let k = 0; k < 3; k++) {
+          const a = Math.random() * 6.283, h = 0.9 + Math.random() * 0.5
+          embers.spark(sp.x, sp.y, sp.z, Math.cos(a) * h, 2.0 + Math.random() * 0.8, Math.sin(a) * h, 0.9 + Math.random() * 0.3, 0.03 + Math.random() * 0.02, 1, SPRAY, 0.7 + Math.random() * 0.5)
+        }
+      }
+    }
+    // the airship, going round
+    {
+      const u = ((time * 16) / routeLen) % 1
+      route.getPointAt(u, _v)
+      route.getTangentAt(u, _tan)
+      ship.matrix.compose(_v.setY(_v.y + Math.sin(time * 0.4) * 1.5), _q.setFromEuler(_e.set(0, Math.atan2(-_tan.z, _tan.x), Math.sin(time * 0.3) * 0.03, 'YXZ')), one)
     }
     embers.update(dt, true)
-    // fireworks over the lake, at night (a shell every few seconds, now and then a flurry)
+    mist.update(dt, true)
+    // fireworks at night, far off: from the isles out on their own and the far ones, 200-600 m away, one now and
+    // then (near, and often, they made the night busy and lit the whole village)
     if (nightK > 0.9 && rainK < 0.2 && (fwT -= dt) < 0) {
-      fwT = 2.5 + Math.random() * 5
-      const fx = POND.x + 4 + Math.random() * 4, fz = POND.z + 2 + Math.random() * 5
-      if (Math.random() < 0.12) fireworks.salute(fx, W + 0.3, fz)
-      else fireworks.launch(fx, W + 0.3, fz)
+      fwT = 5 + Math.random() * 9
+      const s = FW_SPOTS[Math.floor(Math.random() * FW_SPOTS.length)]
+      const fx = s.x + (Math.random() - 0.5) * s.r, fz = s.z + (Math.random() - 0.5) * s.r
+      if (Math.random() < 0.06) fireworks.salute(fx, s.y, fz)
+      else fireworks.launch(fx, s.y, fz)
     }
     fireworks.update(dt)
     // a koi leaping now and then (one, hidden from the lake's shader while it's out)
@@ -535,7 +753,10 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // rain: the streaks round you (not indoors), drops on the lake
     let indoors = false
     for (const r of v.rings) if (Math.hypot(p.x - r.x, p.z - r.z) < r.r && p.y > (r.y0 ?? -1e9) && p.y < (r.top ?? 1e9)) indoors = true
-    rain.visible = rainK > 0.01 && !indoors && !scope.on
+    // (and at Frostpeak, snow: always a little, a lot in a shower)
+    const snowK = 1 - ss(175, 195, Math.hypot(camWorld.x - FROST_C.x, camWorld.z - FROST_C.z))
+    ;(rain.material as THREE.ShaderMaterial).uniforms.uSnow.value = snowK
+    rain.visible = (rainK > 0.01 || snowK > 0.01) && !indoors && !scope.on
     lamps.update(true, view)
     flora.update(camWorld)
     sky.sort(camWorld)
@@ -544,29 +765,39 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
     // ---- sound: the air round you, the lake, the falls, the fire; music at the band's tent by day and the fire by night
     const above = p.y - groundY(p.x, p.y, p.z)
-    const dLake = Math.abs(Math.hypot(p.x - POND.x, p.z - POND.z) - POND.r), dFire = Math.hypot(p.x - FIRE.x, p.z - FIRE.z)
+    const dLake = Math.min(Math.abs(Math.hypot(p.x - POND.x, p.z - POND.z) - POND.r), inIsle(LAKE, p.x, p.z) ? Math.abs(p.y - LAKE_W) * 2 : Infinity)
+    let dFall = Math.min(Math.hypot(p.x - STREAM.x1, p.z - STREAM.z1), Math.hypot(p.x - OUTFLOW.x, p.z - OUTFLOW.z) * 0.7)
+    for (let i = 0; i < 3; i++) dFall = Math.min(dFall, Math.hypot(p.x - feet[i].x, p.z - feet[i].y) * 0.8)
+    dFall = Math.min(dFall, Math.abs(Math.hypot(p.x - HALO.x, p.z - HALO.z) - HALO.R) * 0.7)
+    let dFire = Infinity
+    for (const f of fires) dFire = Math.min(dFire, Math.hypot(p.x - f.x, p.z - f.z))
     const meadow = (1 - ss(4, 40, above)) * (indoors ? 0.25 : 1)
-    sound.isles(0.25 + 0.15 * Math.sin(time * 0.07) * Math.sin(time * 0.031 + 1) + ss(5, 80, above) * 0.5 + rainK * 0.3, rowing.aboard ? 1 : (1 - ss(1, 12, dLake)) * (0.6 + 0.4 * Math.sin(time * 1.7) * Math.sin(time * 0.63)), 1 - ss(6, 50, Math.hypot(p.x - STREAM.x1, p.z - STREAM.z1)), (1 - ss(2, 22, dFire)) * (indoors ? 0.3 : 1), rainK * (indoors ? 0.35 : 1), night, meadow, 1 - ss(3, 25, dLake))
+    sound.isles(0.25 + 0.15 * Math.sin(time * 0.07) * Math.sin(time * 0.031 + 1) + ss(5, 80, above) * 0.5 + rainK * 0.3, rowing.aboard ? 1 : (1 - ss(1, 12, dLake)) * (0.6 + 0.4 * Math.sin(time * 1.7) * Math.sin(time * 0.63)), 1 - ss(6, 50, dFall), (1 - ss(2, 22, dFire)) * (indoors ? 0.3 : 1), rainK * (indoors ? 0.35 : 1), night, meadow, 1 - ss(3, 25, dLake))
     sound.soar(walker.flying ? Math.min(1, Math.hypot(walker.vel.x, walker.vel.y, walker.vel.z) / 30) : 0)
-    const band = nightK > 0.6 ? 1 - ss(3, 45, dFire) : 1 - ss(3, 30, Math.hypot(p.x - TENT.x, p.z - TENT.z))
+    // (the band: by day at the tent, Haven's fountain and Mirrormere's barge; at night at the fires and the fountain)
+    const dPlaza = Math.min(Math.hypot(p.x - HAVEN.x, p.z - HAVEN.z), nightK > 0.6 ? Infinity : Math.hypot(p.x - BAND_BARGE.x, p.z - BAND_BARGE.z))
+    const band = nightK > 0.6 ? 1 - ss(3, 45, Math.min(dFire, dPlaza)) : 1 - ss(3, 30, Math.min(Math.hypot(p.x - TENT.x, p.z - TENT.z), dPlaza))
     sound.radio(band * 0.8 * (1 - rainK * 0.6), true)
 
     // ---- what's said, and what you can do here
-    bubbleT -= dt
-    let bubbleShow = false
-    if (bubbleT > 0 && bubbleBy) {
-      bubbleBy.head(_v).setY(_v.y + 0.25).sub(camWorld)
-      const dist = _v.length()
-      _v.project(camera)
-      bubbleShow = _v.z < 1 && dist < 40 && Math.abs(_v.x) < 1 && Math.abs(_v.y) < 1
-      if (bubbleShow) {
-        const rx = Math.round(((_v.x + 1) / 2) * innerWidth), ry = Math.round(((1 - _v.y) / 2) * innerHeight)
-        if (rx !== bx || ry !== by) (bx = rx), (by = ry), (bubble.style.transform = `translate(${rx}px, ${ry}px) translate(-50%, calc(-100% - 8px))`)
+    for (const b of bubbles) {
+      b.t -= dt
+      let show = false
+      if (b.t > 0 && b.by && b.by !== talkWith) {
+        b.by.head(_v).setY(_v.y + 0.25).sub(camWorld)
+        const dist = _v.length()
+        _v.project(camera)
+        show = _v.z < 1 && dist < 40 && Math.abs(_v.x) < 1 && Math.abs(_v.y) < 1
+        if (show) {
+          const rx = Math.round(((_v.x + 1) / 2) * innerWidth), ry = Math.round(((1 - _v.y) / 2) * innerHeight)
+          if (rx !== b.x || ry !== b.y) (b.x = rx), (b.y = ry), (b.el.style.transform = `translate(${rx}px, ${ry}px) translate(-50%, calc(-100% - 8px))`)
+        }
       }
+      if (show !== b.on) (b.on = show), (b.el.style.display = show ? 'block' : 'none')
     }
-    if (bubbleShow !== bubbleOn) (bubbleOn = bubbleShow), (bubble.style.display = bubbleShow ? 'block' : 'none')
     fish.msgT -= dt
-    const sayNow = fish.msgT > 0 ? fish.msg
+    const sayNow = talkWith ? '' : fish.msgT > 0 ? fish.msg
+      : !atlas.used && time - startedAt < 90 ? 'Snowy Frostpeak (north-west), the town of Haven (south-east) and the lake isle of Mirrormere (south-west) are on the horizon; people live on the isles round you too. &nbsp;<kbd>M</kbd> map and travel'
       : scope.on ? (nightK > 0.6 ? `<kbd>A</kbd><kbd>D</kbd> ${scope.target ? 'the moon' : 'the ringed planet'} &nbsp;` : 'the ringed planet &nbsp;') + '<kbd>E</kbd> step back'
       : fish.state === 3 ? '<kbd>Q</kbd> strike!'
       : fish.state === 2 || fish.state === 1 ? 'waiting for a bite… &nbsp;<kbd>Q</kbd> reel in'

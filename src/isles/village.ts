@@ -3,7 +3,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { Level, Ring } from '../people/walker'
 import { IN, Kit, S } from './land'
 import { PLANET } from './night'
-import { BIGTREE, BRIDGES, FAR, FIELD, FIRE, HOUSES, JETTY, ORRERY, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, rng, type House } from './shape'
+import { BIGTREE, BRIDGES, FAR, FIELD, FIRE, HOUSES, JETTY, ORRERY, REGIONS, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, regionOf, rng, type House } from './shape'
+import { buildRegions } from './regions'
 
 // The village on the main isle (AGENTS.md "The Isles"): round houses of cream plaster, dug into the hillsides, under
 // domes of turf with a lip of moss, their doors arched in stone and their round windows lamplit; stepping stones
@@ -16,7 +17,7 @@ export type Glow = { p: THREE.Vector3; color: THREE.Color; size: number }
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const _q = new THREE.Quaternion()
 const _e = new THREE.Euler()
-const M = (x: number, y: number, z: number, ry = 0, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) =>
+export const M = (x: number, y: number, z: number, ry = 0, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) =>
   new THREE.Matrix4().compose(V(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz, 'YXZ')), V(sx, sy, sz))
 
 const WARM = new THREE.Color(1.0, 0.6, 0.28)
@@ -33,6 +34,7 @@ const QUILTS = ['#5a6ab8', '#b85a6a', '#5a9a7a', '#c89a4a'].map(c => new THREE.C
 const BOOKS = ['#7a2a2a', '#2a4a7a', '#2a6a4a', '#8a6a2a', '#5a3a6a', '#c8b898', '#3a3a3a'].map(c => new THREE.Color(c))
 const xz = (p: THREE.Vector3) => ({ x: p.x, z: p.z })
 const FLAGS = ['#f4ead2', '#9b88d8', '#e59ab4', '#e8c069', '#8fb4e6'].map(c => new THREE.Color(c))
+const TILES = ['#b5583a', '#a8482e', '#c06a44', '#9a4a34'].map(c => new THREE.Color(c))
 
 // an arch's outline: a rectangle w wide, its top a half circle, h high in all (x across, y up, from its foot)
 function arch<P extends THREE.Path>(w: number, h: number, s: P): P {
@@ -96,7 +98,7 @@ function pebble(seed: number) {
 
 // a rowing boat's hull (local: bow to +x, the gunwale at y 0): sections along it, each a U, fuller amidships, closing
 // to a stem at either end, which rises
-function hullGeometry() {
+export function hullGeometry() {
   const NU = 18, NV = 12, L = 3.0, pos: number[] = [], uv: number[] = [], idx: number[] = []
   for (let i = 0; i <= NU; i++) {
     const u = i / NU, x = (u - 0.5) * L
@@ -121,12 +123,21 @@ function hullGeometry() {
 }
 
 export function buildVillage() {
-  const kit = new Kit(), cloth = new Kit()
+  // (one kit of each per region: what's built goes into the region it stands in, `into()`; each region's is its own
+  // mesh, culled by itself)
+  const kits = REGIONS.map(() => new Kit()), cloths = REGIONS.map(() => new Kit())
+  let kit = kits[0], cloth = cloths[0]
+  const into = (x: number, z: number) => {
+    const i = REGIONS.indexOf(regionOf(x, z))
+    kit = kits[i]
+    cloth = cloths[i]
+  }
   const lamps: LampSpot[] = []
   const glows: Glow[] = [] // halos round what's lit (life.ts draws them)
   const levels: Level[] = []
   const rnd = rng(42)
   const roofSpots: { p: THREE.Vector3; n: THREE.Vector3 }[] = [] // for flowers on the roofs
+  const chimneys: THREE.Vector3[] = [] // their tops (smoke, at Frostpeak)
   const vines: { p: THREE.Vector3; out: THREE.Vector3; len: number; lilac: boolean }[] = [] // where ivy hangs from
   const roofMoss: { p: THREE.Vector3; n: THREE.Vector3 }[] = [] // tufts of moss on the roofs
   const bushes: THREE.Vector3[] = []
@@ -163,8 +174,8 @@ export function buildVillage() {
     kit.add(new THREE.ConeGeometry(0.2, 0.14, 4), M(x, y - 0.3, z, Math.PI / 4), S.iron)
     for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) kit.add(box, M(x + dx * 0.11, y - 0.53, z + dz * 0.11, 0, 0.025, 0.42, 0.025), S.iron)
     kit.add(box, M(x, y - 0.76, z, 0, 0.27, 0.05, 0.27), S.iron)
-    kit.add(box, M(x, y - 0.53, z, 0, 0.17, 0.36, 0.17), S.glow, [LANTERN.r * 9, LANTERN.g * 9, LANTERN.b * 9])
-    lamp(V(x, y - 0.53, z), LANTERN, 3.2, 9)
+    kit.add(box, M(x, y - 0.53, z, 0, 0.17, 0.36, 0.17), S.glow, [LANTERN.r * 4, LANTERN.g * 4, LANTERN.b * 4])
+    lamp(V(x, y - 0.53, z), LANTERN, 2.1, 9, 1.0)
   }
   // ---- a lantern post: a post, an arm out from it, a lantern on the arm; returns the arm's top (for bunting)
   const post = (x: number, z: number, ry: number) => {
@@ -186,9 +197,9 @@ export function buildVillage() {
     kit.add(new THREE.SphereGeometry(0.07, 8, 6), M(x, y + 1.32, z), S.stone, STONE2)
     for (let k = 0; k < 4; k++) {
       const a = ry + (k * Math.PI) / 2, c = Math.cos(a), s = Math.sin(a)
-      kit.add(new THREE.OctahedronGeometry(0.12, 0), M(x + c * 0.2, y + 0.62, z - s * 0.2, a, 0.18, 1.25, 0.9), S.glow, [9, 6.4, 3.4])
+      kit.add(new THREE.OctahedronGeometry(0.12, 0), M(x + c * 0.2, y + 0.62, z - s * 0.2, a, 0.18, 1.25, 0.9), S.glow, [4.2, 3, 1.6])
     }
-    lamp(V(x, y + 0.62, z), LANTERN, 1.6, 5)
+    lamp(V(x, y + 0.62, z), LANTERN, 1.2, 5)
     discs.push({ x, z, r: 0.34, y0: y - 1, y1: y + 1.3 })
   }
   // ---- a low wall of big stones along a line
@@ -238,7 +249,8 @@ export function buildVillage() {
   }
 
   // ---- the houses
-  for (const h of HOUSES) houseAt(h)
+  for (const h of HOUSES) into(h.x, h.z), houseAt(h)
+  into(0, 0)
   function houseAt(h: House) {
     const r = rng(h.seed * 977)
     const base = new THREE.Matrix4().compose(V(h.x, h.y, h.z), _q.setFromAxisAngle(V(0, 1, 0), -h.face), V(1, 1, 1))
@@ -246,7 +258,7 @@ export function buildVillage() {
     const P = (x: number, y: number, z: number) => V(x, y, z).applyMatrix4(base)
     // on the wall at angle a from the door (local +x), height y, out off it by `off`: a part facing out
     const onWall = (a: number, y: number, off = 0) => M(Math.cos(a) * (h.r + off), y, Math.sin(a) * (h.r + off), Math.PI / 2 - a)
-    const W = h.wall, R = h.r, rr = R + 0.45, roofH = R * 0.62
+    const W = h.wall, R = h.r, rr = R + 0.45, roofH = R * 0.62, snowy = h.style === 'snow', tiled = h.style === 'tile', room = h.tall ? 2.8 : W
     const dw = 1.12, dh = Math.min(2.05, W - 0.15), PL = PLASTERS[h.seed % PLASTERS.length]
     // the wall, its doorway open (a cylinder's angle θ is π/2 - ours), the same again inside, and over the door
     const gap = Math.asin((dw / 2 + 0.02) / R), gin = Math.asin((dw / 2 + 0.02) / (R - 0.12))
@@ -260,28 +272,43 @@ export function buildVillage() {
     // the ceiling: the roof's dome seen from inside, a ring of beams under it
     // (it meets the inside of the wall, and stays inside the roof)
     const ceilH = roofH * 0.75
-    inner(new THREE.SphereGeometry(R - 0.1, 36, 10, 0, Math.PI * 2, 0, Math.PI / 2), M(0, W + 0.2, 0, 0, 1, ceilH / (R - 0.1), 1))
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2 + 0.3, len = R - 0.2
-      kit.add(box, L(M(Math.cos(a) * len * 0.5, W + 0.35, Math.sin(a) * len * 0.5, -a, len, 0.12, 0.1, 0, 0.35)), S.wood + IN, WOOD)
+    if (h.tall) {
+      // (two storeys: the room under a flat ceiling of boards, beams across it)
+      kit.add(inward(new THREE.CircleGeometry(R - 0.1, 40).rotateX(-Math.PI / 2)), L(M(0, room, 0)), S.floor + IN, FLOORS[(h.seed + 1) % FLOORS.length])
+      for (let k = -1; k <= 1; k++) kit.add(box, L(M(0, room - 0.08, k * R * 0.5, 0, 2 * Math.sqrt(Math.max(0.1, (R - 0.15) ** 2 - (k * R * 0.5) ** 2)), 0.16, 0.14)), S.wood + IN, WOOD)
+    } else {
+      inner(new THREE.SphereGeometry(R - 0.1, 36, 10, 0, Math.PI * 2, 0, Math.PI / 2), M(0, W + 0.2, 0, 0, 1, ceilH / (R - 0.1), 1))
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 + 0.3, len = R - 0.2
+        kit.add(box, L(M(Math.cos(a) * len * 0.5, W + 0.35, Math.sin(a) * len * 0.5, -a, len, 0.12, 0.1, 0, 0.35)), S.wood + IN, WOOD)
+      }
     }
     rings.push({ x: h.x, z: h.z, r: R - 0.06, w: 0.12, gaps: [h.face], gap: dw / 2 - 0.08, y0: h.y - 0.5, top: h.y + W + 0.3 })
-    ceils.push(disc(h.x, h.z, R - 0.1, h.y + W + 0.45))
-    levels.push(disc(h.x, h.z, R * 0.7, h.y + W - 0.1 + roofH * 0.85))
-    furnish(h, L, P)
+    ceils.push(disc(h.x, h.z, R - 0.1, h.y + (h.tall ? room + 0.1 : W + 0.45)))
+    if (!tiled) levels.push(disc(h.x, h.z, R * 0.7, h.y + W - 0.1 + roofH * 0.85))
+    furnish(h, L, P, room)
     kit.add(new THREE.CylinderGeometry(R + 0.07, R + 0.12, 0.55, 48, 1, true), L(M(0, 0.0, 0)), S.stone, STONE2)
-    // the roof: a lumpy dome of turf, a thick lip of moss round its foot
-    const dome = new THREE.SphereGeometry(rr, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2)
-    const dp = dome.getAttribute('position') as THREE.BufferAttribute
-    for (let i = 0; i < dp.count; i++) {
-      const x = dp.getX(i), y = dp.getY(i), z = dp.getZ(i)
-      const k = 1 + 0.07 * (noise(x * 0.9 + h.seed * 7, z * 0.9 + y * 1.3) - 0.5)
-      dp.setXYZ(i, x * k, y * k, z * k)
+    // the roof: a lumpy dome of turf, a thick lip of moss round its foot (under snow at Frostpeak); at Haven, a cone
+    // of clay tiles over wide eaves
+    if (tiled) {
+      kit.add(new THREE.ConeGeometry(rr + 0.25, roofH * 2.1, 40, 5, true), L(M(0, W - 0.05 + roofH * 1.05, 0)), S.tile, TILES[h.seed % TILES.length])
+      kit.add(new THREE.TorusGeometry(R + 0.3, 0.12, 6, 48), L(M(0, W - 0.02, 0, 0, 1, 1, 1, Math.PI / 2)), S.wood, WOOD)
+      kit.add(new THREE.CylinderGeometry(R + 0.66, R + 0.66, 0.04, 40, 1, true), L(M(0, W - 0.08, 0)), S.wood, WOOD) // (the eaves' edge)
+      kit.add(new THREE.SphereGeometry(0.16, 10, 6), L(M(0, W - 0.05 + roofH * 2.1 + 0.05, 0)), S.iron)
+    } else {
+      const dome = new THREE.SphereGeometry(rr, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2)
+      const dp = dome.getAttribute('position') as THREE.BufferAttribute
+      for (let i = 0; i < dp.count; i++) {
+        const x = dp.getX(i), y = dp.getY(i), z = dp.getZ(i)
+        const k = 1 + 0.07 * (noise(x * 0.9 + h.seed * 7, z * 0.9 + y * 1.3) - 0.5)
+        dp.setXYZ(i, x * k, y * k, z * k)
+      }
+      dome.computeVertexNormals()
+      kit.add(dome, L(M(0, W - 0.1, 0, 0, 1, roofH / rr, 1)), snowy ? S.snow : S.moss)
+      kit.add(new THREE.TorusGeometry(R + 0.22, 0.3, 8, 48), L(M(0, W, 0, 0, 1, 1, 0.75, Math.PI / 2)), snowy ? S.snow : S.moss)
     }
-    dome.computeVertexNormals()
-    kit.add(dome, L(M(0, W - 0.1, 0, 0, 1, roofH / rr, 1)), S.moss)
-    kit.add(new THREE.TorusGeometry(R + 0.22, 0.3, 8, 48), L(M(0, W, 0, 0, 1, 1, 0.75, Math.PI / 2)), S.moss)
     for (let i = 0; i < 46 + 260; i++) {
+      if (snowy || tiled) break
       // (flowers on it, and tufts of moss, thickest round its lip: points on the dome, and which way is out there)
       const a = r() * Math.PI * 2, e = i < 46 ? Math.acos(1 - r() * 0.95) : 0.75 + Math.pow(r(), 0.6) * 0.85
       const lp = V(Math.cos(a) * Math.sin(e) * rr, Math.cos(e) * roofH + W - 0.1, Math.sin(a) * Math.sin(e) * rr)
@@ -289,7 +316,7 @@ export function buildVillage() {
       ;(i < 46 ? roofSpots : roofMoss).push({ p: lp.applyMatrix4(base), n: ln.transformDirection(base) })
     }
     // (and along the lip)
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < (snowy || tiled ? 0 : 110); i++) {
       const a = (i / 110) * Math.PI * 2 + r() * 0.05, lr = R + 0.32 + 0.12 * r()
       roofMoss.push({ p: P(Math.cos(a) * lr, W + 0.05 + 0.15 * r(), Math.sin(a) * lr), n: V(Math.cos(a), 0.6, Math.sin(a)).normalize().transformDirection(base) })
     }
@@ -299,7 +326,7 @@ export function buildVillage() {
     frame.holes.push(arch(dw, dh, new THREE.Path()))
     kit.add(new THREE.ExtrudeGeometry(frame, { depth: 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 1, curveSegments: 12 }), L(onWall(0, -0.05, -0.08)), S.stone, STONE)
     for (const hy of [0.45, 1.35]) kit.add(box, L(onWall(0, hy, 0.06).multiply(M(-0.18, 0, 0, 0, 0.6, 0.06, 0.02))), S.iron)
-    kit.add(new THREE.OctahedronGeometry(0.1, 0), L(onWall(0, dh - 0.48, 0.06).multiply(M(0, 0, 0, 0, 1.2, 1.8, 0.4))), S.glow, [10, 7, 3.6])
+    kit.add(new THREE.OctahedronGeometry(0.1, 0), L(onWall(0, dh - 0.48, 0.06).multiply(M(0, 0, 0, 0, 1.2, 1.8, 0.4))), S.glow, [4.6, 3.2, 1.65])
     kit.add(block, L(M(R + 0.55, -0.08, 0, 0, 0.9, 0.24, 1.5)), S.stone, STONE)
     // the windows: round, lamplit, in stone rings, a box of flowers under one
     const wins = R > 3 ? [-1.0, 0.95, -2.25] : [-0.95, 1.0]
@@ -312,18 +339,27 @@ export function buildVillage() {
       kit.add(new THREE.TorusGeometry(0.44, 0.075, 6, 24), L(onWall(a, wy, 0.04)), S.stone, STONE)
       if (i === 0) {
         kit.add(box, L(onWall(a, wy - 0.62, 0.2).multiply(M(0, 0, 0, 0, 0.95, 0.24, 0.34))), S.wood, WOOD)
-        boxBeds.push(P(Math.cos(a) * (R + 0.2), wy - 0.5, Math.sin(a) * (R + 0.2)))
+        if (!snowy) boxBeds.push(P(Math.cos(a) * (R + 0.2), wy - 0.5, Math.sin(a) * (R + 0.2)))
       }
     }
+    // a row of windows upstairs, in the tall ones, lit
+    if (h.tall)
+      for (const a of [-0.9, 0.0, 0.95, -2.3, 2.4]) {
+        const wy = room + 1.35
+        kit.add(new THREE.CircleGeometry(0.36, 20), L(onWall(a, wy, 0.03)), S.window, [WARM.r * 6, WARM.g * 6, WARM.b * 6])
+        kit.add(new THREE.TorusGeometry(0.4, 0.07, 6, 20), L(onWall(a, wy, 0.04)), S.stone, STONE)
+        if ((h.seed + Math.round(a * 3)) % 2) glows.push({ p: P(Math.cos(a) * (R + 0.15), wy, Math.sin(a) * (R + 0.15)), color: WARM, size: 0.6 })
+      }
     // a round window high in the dome of the big ones
-    if (R > 3.2) {
+    if (R > 3.2 && !tiled) {
       const e = 0.55, lp = V(rr * Math.cos(e), W - 0.1 + roofH * Math.sin(e), 0), ln = V(Math.cos(e) / rr, Math.sin(e) / roofH, 0).normalize()
       const m = new THREE.Matrix4().compose(lp.addScaledVector(ln, 0.02), new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), ln), V(0.75, 0.75, 0.75))
       kit.add(new THREE.CircleGeometry(0.4, 24), L(m), S.window, [WARM.r * 6, WARM.g * 6, WARM.b * 6])
       kit.add(new THREE.TorusGeometry(0.44, 0.08, 6, 24), L(m), S.stone, STONE)
     }
     // the chimney, at the back
-    const cx = -R * 0.45, cz = R * 0.3, cd = Math.hypot(cx, cz), cy = W - 0.1 + roofH * Math.sqrt(Math.max(0, 1 - (cd / rr) ** 2))
+    const cx = -R * 0.45, cz = R * 0.3, cd = Math.hypot(cx, cz), cy = W - 0.1 + (tiled ? roofH * 2.1 * (1 - cd / (rr + 0.25)) : roofH * Math.sqrt(Math.max(0, 1 - (cd / rr) ** 2)))
+    chimneys.push(P(cx, cy + 1.45, cz))
     kit.add(new THREE.CylinderGeometry(0.3, 0.38, 1.4, 10), L(M(cx, cy + 0.55, cz)), S.stone, STONE2)
     kit.add(new THREE.CylinderGeometry(0.42, 0.42, 0.16, 10), L(M(cx, cy + 1.3, cz)), S.stone, STONE)
     // a banner by the door, from a rod; a lantern on the other side
@@ -336,12 +372,12 @@ export function buildVillage() {
     hangLantern(lp.x, lp.y + 0.08, lp.z)
     // ivy hanging from the lip round the door, and bushes by the wall
     const lilac = h.seed % 3 === 1
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < (snowy ? 0 : 18); i++) {
       // (in curtains either side of the door, clear of it)
       const a = (r() < 0.5 ? -1 : 1) * (0.32 + r() * 1.3), out = V(Math.cos(a), 0, Math.sin(a)).transformDirection(base)
       vines.push({ p: P(Math.cos(a) * (R + 0.35), W - 0.1, Math.sin(a) * (R + 0.35)), out, len: 0.5 + r() * 1.6, lilac })
     }
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < (snowy ? 0 : 3); i++) {
       const a = Math.PI + (r() - 0.5) * 2.6
       bushes.push(P(Math.cos(a) * (R + 0.6), 0.2, Math.sin(a) * (R + 0.6)))
     }
@@ -349,8 +385,8 @@ export function buildVillage() {
 
   // ---- a house's room (local: the door at +x, the floor at 0): floorboards and a rug, the hearth under the
   // chimney, a bed, a table and stools, books, a painting, a chest under a window, a lamp hung from the middle
-  function furnish(h: House, L: (m: THREE.Matrix4) => THREE.Matrix4, P: (x: number, y: number, z: number) => THREE.Vector3) {
-    const r = rng(h.seed * 131 + 7), R = h.r, W = h.wall
+  function furnish(h: House, L: (m: THREE.Matrix4) => THREE.Matrix4, P: (x: number, y: number, z: number) => THREE.Vector3, W: number) {
+    const r = rng(h.seed * 131 + 7), R = h.r
     const put = (g: THREE.BufferGeometry, m: THREE.Matrix4, surf: number, col?: THREE.ColorRepresentation | [number, number, number]) => kit.add(g, L(m), surf + IN, col)
     // (against the wall at angle a, d out from the middle: local x along the wall, +z into the room)
     const wallM = (a: number, d: number, y: number) => M(Math.cos(a) * d, y, Math.sin(a) * d, Math.PI / 2 - a + Math.PI)
@@ -415,17 +451,19 @@ export function buildVillage() {
     // the lamp, hung from the middle on a chain
     put(box, M(0, W + 0.2 + R * 0.24, 0, 0, 0.03, R * 0.48 + 0.3, 0.03), S.iron)
     put(new THREE.ConeGeometry(0.22, 0.14, 6), M(0, W + 0.05, 0), S.iron)
-    put(box, M(0, W - 0.15, 0, 0, 0.17, 0.26, 0.17), S.glow, [LANTERN.r * 8, LANTERN.g * 8, LANTERN.b * 8])
+    put(box, M(0, W - 0.15, 0, 0, 0.17, 0.26, 0.17), S.glow, [LANTERN.r * 4, LANTERN.g * 4, LANTERN.b * 4])
     lamp(P(0, W - 0.2, 0), new THREE.Color(1.0, 0.7, 0.42), 1.5, 5.5, 0)
   }
 
   // ---- the ways: stepping stones (laid out in shape.ts), or steps where they climb
   const pebbles = [0, 1, 2, 3].map(k => pebble(k))
   STONES.forEach((st, i) => {
+    into(st.x, st.z)
     const y = groundY(st.x, 0, st.z)
     if (st.step) kit.add(block, M(st.x, y - 0.06, st.z, st.ry, st.rx * 2, 0.36, st.rz * 2), S.stone, rnd() < 0.5 ? STONE : STONE2)
     else kit.add(pebbles[i % 4], M(st.x, y - 0.03, st.z, st.ry, st.rx, 0.11 + 0.04 * rnd(), st.rz), S.flag, rnd() < 0.5 ? STONE : STONE2)
   })
+  into(0, 0)
   // the square: rings of flagstones round the shrine
   const py = mainTop(PLAZA.x, PLAZA.z)
   for (let ring = 2.7; ring < PLAZA.r + 0.6; ring += 1.05) {
@@ -445,9 +483,9 @@ export function buildVillage() {
     kit.add(hand, M(SHRINE.x + sd * 0.42, py + 0.78, SHRINE.z, Math.PI / 2 - 0.5, 1, 1.5, 0.8, 0, sd > 0 ? Math.PI * 0.55 : Math.PI * -0.5 + Math.PI), S.stone, [0.86, 0.82, 0.88])
   }
   const sy = py + 2.15
-  kit.add(new THREE.OctahedronGeometry(0.4, 0), M(SHRINE.x, sy, SHRINE.z, 0.6, 0.55, 1.3, 0.25), S.glow, [16, 13, 8])
-  kit.add(new THREE.OctahedronGeometry(0.4, 0), M(SHRINE.x, sy, SHRINE.z, 0.6, 1.3, 0.55, 0.25), S.glow, [16, 13, 8])
-  lamp(V(SHRINE.x, sy, SHRINE.z), new THREE.Color(1.0, 0.85, 0.6), 4.5, 11, 2.2)
+  kit.add(new THREE.OctahedronGeometry(0.4, 0), M(SHRINE.x, sy, SHRINE.z, 0.6, 0.55, 1.3, 0.25), S.glow, [3.8, 2.7, 1.4])
+  kit.add(new THREE.OctahedronGeometry(0.4, 0), M(SHRINE.x, sy, SHRINE.z, 0.6, 1.3, 0.55, 0.25), S.glow, [3.8, 2.7, 1.4])
+  lamp(V(SHRINE.x, sy, SHRINE.z), new THREE.Color(1.0, 0.8, 0.55), 2.6, 11, 2.4)
   discs.push({ x: SHRINE.x, z: SHRINE.z, r: 1.0, y0: py + 0.7, y1: py + 3 })
   // benches round the square
   for (const a of [0.9, 2.3, 4.1]) {
@@ -544,7 +582,7 @@ export function buildVillage() {
     if (Math.hypot(x - PLAZA.x, z - PLAZA.z) < PLAZA.r + 1.5 || Math.hypot(x - POND.x, z - POND.z) < POND.r + 1) continue
     if (Math.hypot(x - MARKET_SQ.x, z - MARKET_SQ.z) < MARKET_SQ.r + 6 || Math.hypot(x - TENT.x, z - TENT.z) < 5 || Math.hypot(x - WINDMILL.x, z - WINDMILL.z) < 6 || Math.hypot(x - LIGHTHOUSE.x, z - LIGHTHOUSE.z) < 5) continue
     if (x > FIELD.x0 - 1.5 && x < FIELD.x1 + 1.5 && z > FIELD.z0 - 1.5 && z < FIELD.z1 + 1.5) continue
-    if (!MAPPED.some(sl => inIsle(sl, x, z, 2.5))) continue
+    if (!MAPPED.some(sl => inIsle(sl, x, z, 2.5)) || regionOf(x, z) === REGIONS[1]) continue
     if (HOUSES.some(h => Math.hypot(x - h.x, z - h.z) < h.r + 1.2)) continue
     bushes.push(V(x, 0, z))
   }
@@ -553,6 +591,7 @@ export function buildVillage() {
   // ---- the rope bridges: planks on a sagging deck, rope rails on posts, a lantern at each end
   const ROPE = new THREE.Color('#8a6a48'), PLANK = new THREE.Color('#8a5a3a'), PLANK2 = new THREE.Color('#9a6a46')
   for (const b of BRIDGES) {
+    into(b.ax, b.az)
     const vx = b.bx - b.ax, vz = b.bz - b.az, L = Math.hypot(vx, vz), dx = vx / L, dz = vz / L, sx = -dz, sz = dx
     const ry = Math.atan2(dx, dz)
     const deck = (t: number) => deckAt(b, b.ax + vx * t, b.az + vz * t)
@@ -595,6 +634,7 @@ export function buildVillage() {
     }
   }
 
+  into(0, 0)
   // ---- the market: a square of flagstones round a well; stalls under striped awnings; the band's tent
   const AWNINGS = ['#c8504a', '#4a72b8', '#d8a03a', '#6a9a52', '#9a5aa8'].map(c => new THREE.Color(c))
   const GOODS = ['#e0703a', '#d8c04a', '#b83a3a', '#7aa84a', '#e8d8b8', '#8a5ab8', '#c89a6a'].map(c => new THREE.Color(c))
@@ -644,7 +684,7 @@ export function buildVillage() {
       const bq = P(-1.6, 0.42, -0.2)
       kit.add(new THREE.CylinderGeometry(0.3, 0.27, 0.84, 12), M(bq.x, bq.y, bq.z), S.wood, [0.5, 0.33, 0.2])
       lamp(P(0, 1.95, -0.9), LANTERN, 1.4, 5, 0.45)
-      kit.add(box, M(...P(0, 1.95, -0.9).toArray(), ry, 0.16, 0.22, 0.16), S.glow, [LANTERN.r * 8, LANTERN.g * 8, LANTERN.b * 8])
+      kit.add(box, M(...P(0, 1.95, -0.9).toArray(), ry, 0.16, 0.22, 0.16), S.glow, [LANTERN.r * 4, LANTERN.g * 4, LANTERN.b * 4])
       discs.push({ x: cx, z: cz, r: 1.25, y0: y - 1, y1: y + 2.4 })
     }
     ;[-2.3, -0.4, 0.95, 2.55].forEach(stallAt)
@@ -875,7 +915,7 @@ export function buildVillage() {
       boat.add(box, M(-1.15, -0.1, sd * 0.36, 0, 0.55, 0.03, 0.16), S.wood, [0.66, 0.5, 0.32])
     }
     boat.add(box, M(1.38, 0.32, 0, 0, 0.05, 0.5, 0.05), S.iron)
-    boat.add(box, M(1.38, 0.5, 0, 0, 0.12, 0.16, 0.12), S.glow, [LANTERN.r * 8, LANTERN.g * 8, LANTERN.b * 8])
+    boat.add(box, M(1.38, 0.5, 0, 0, 0.12, 0.16, 0.12), S.glow, [LANTERN.r * 4, LANTERN.g * 4, LANTERN.b * 4])
   }
 
   // ---- the fire, between the square and the lake: a ring of stones round a pit of embers, logs stacked in a cone in it
@@ -1021,7 +1061,7 @@ export function buildVillage() {
       kit.add(new THREE.PlaneGeometry(0.5, 0.7).rotateX(-Math.PI / 2), M(x, oy + 0.815, z, ry + 0.2), S.chart + IN, [0.12, 0.14, 0.3])
       kit.add(new THREE.PlaneGeometry(0.45, 0.6).rotateX(-Math.PI / 2), M(x - Math.cos(-ry) * 0.05, oy + 0.82, z - Math.sin(-ry) * 0.05 + 0.4, ry - 0.3), S.cloth + IN, [0.9, 0.84, 0.68])
       kit.add(new THREE.CylinderGeometry(0.02, 0.02, 0.45, 6), M(x, oy + 1.03, z - 0.55, ry), S.iron)
-      kit.add(new THREE.SphereGeometry(0.1, 10, 8), M(x, oy + 1.28, z - 0.55, ry), S.glow, [8, 5.5, 2.8])
+      kit.add(new THREE.SphereGeometry(0.1, 10, 8), M(x, oy + 1.28, z - 0.55, ry), S.glow, [4.2, 2.9, 1.5])
       lamp(V(x, oy + 1.4, z - 0.55), new THREE.Color(1.0, 0.72, 0.42), 1.4, 6, 0.5)
       discs.push({ x, z, r: 0.75, y0: oy - 1, y1: oy + 0.85 })
       const [sx, sz] = at(Math.PI * 0.75, orr - 1.65)
@@ -1069,8 +1109,8 @@ export function buildVillage() {
     kit.add(block, M(px, py + 0.85, pz, 0.4, 1.1, 1.3, 1.1), S.stone, STONE)
     kit.add(new THREE.CylinderGeometry(0.06, 0.08, 1.6, 8), M(px, py + 2.2, pz), S.iron)
     orreryAt.set(px, py + 3.4, pz)
-    kit.add(new THREE.SphereGeometry(0.42, 20, 14), M(px, py + 3.4, pz), S.glow, [9, 6.5, 3])
-    lamp(orreryAt.clone(), new THREE.Color(1.0, 0.75, 0.42), 2.5, 9, 1.6)
+    kit.add(new THREE.SphereGeometry(0.42, 20, 14), M(px, py + 3.4, pz), S.glow, [4.6, 3.3, 1.5])
+    lamp(orreryAt.clone(), new THREE.Color(1.0, 0.75, 0.42), 1.8, 9, 1.8)
     orrery[0].add(new THREE.TorusGeometry(2.0, 0.07, 8, 72), null, S.plaster, BRASS)
     orrery[1].add(new THREE.TorusGeometry(1.65, 0.06, 8, 64), M(0, 0, 0, 0, 1, 1, 1, Math.PI / 2), S.plaster, BRASS)
     orrery[2].add(new THREE.TorusGeometry(1.3, 0.05, 8, 64), M(0, 0, 0, 0, 1, 1, 1, Math.PI / 2, 0.5), S.plaster, BRASS)
@@ -1100,7 +1140,8 @@ export function buildVillage() {
     }
   }
 
-  // ---- the ruins on the far isles: an arch on one; on the highest, a ring of columns round a gate with a light in it
+  // ---- the ruins on the far isles: an arch on one; on the highest, a ring of columns round a gate, a light over it (walk
+  // through the gate and it takes you somewhere: isles.ts); its stones solid, its round floor stood on
   const beams: THREE.Vector3[] = []
   for (const s of FAR) {
     if (!s.ruin) continue
@@ -1114,15 +1155,44 @@ export function buildVillage() {
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * Math.PI * 2, h = i % 3 === 1 ? 7 + rnd() * 3 : 15 + rnd() * 3
         kit.add(new THREE.CylinderGeometry(1.1, 1.3, h, 12), M(s.x + Math.cos(a) * 16, y + h / 2, s.z + Math.sin(a) * 16), S.stone, STONE)
+        discs.push({ x: s.x + Math.cos(a) * 16, z: s.z + Math.sin(a) * 16, r: 1.3, y0: y - 1, y1: y + h })
       }
+      for (const sd of [-1, 1]) discs.push({ x: s.x + sd * 4.5, z: s.z, r: 1.4, y0: y - 1, y1: y + 18 })
+      levels.push({ x0: 0, x1: 0, z0: 0, z1: 0, cx: s.x, cz: s.z, r: 7, y: y + 0.9, gx: 0, gz: 0 })
       kit.add(block, M(s.x - 4.5, y + 9, s.z, 0, 2.6, 18, 2.6), S.stone, STONE)
       kit.add(block, M(s.x + 4.5, y + 9, s.z, 0, 2.6, 18, 2.6), S.stone, STONE)
       kit.add(new THREE.TorusGeometry(4.5, 1.3, 8, 20, Math.PI), M(s.x, y + 18, s.z), S.stone, STONE)
       kit.add(new THREE.CylinderGeometry(7, 7.5, 1.2, 32), M(s.x, y + 0.3, s.z), S.stone, STONE2)
-      kit.add(new THREE.OctahedronGeometry(1.4, 0), M(s.x, y + 9, s.z, 0.5, 1, 1.8, 1), S.glow, [20, 16, 10])
-      beams.push(V(s.x, y + 9, s.z))
+      kit.add(new THREE.OctahedronGeometry(1.4, 0), M(s.x, y + 20.2, s.z, 0.5, 0.6, 1.0, 0.6), S.glow, [9, 7, 4.4])
+      beams.push(V(s.x, y + 20.2, s.z))
     }
   }
 
-  return { kit, cloth, sails, boat, boatAt, koi, fireAt, scopeEye, orrery, orreryAt, hub, hubYaw, beacon, tower, rings, ceils, lamps, glows, levels, roofSpots, roofMoss, vines, bushes, boxBeds, crown, beams, padFlowers }
+  // ---- Frostpeak and Haven (regions.ts), with the same tools
+  const far = buildRegions({ into, kit: () => kit, cloth: () => cloth, lamp, glows, levels, rings, ceils, crown, bushes, chimneys, boxBeds, padFlowers, post, stoneLantern, hangLantern, bunting, wall, fence, pebbles, rnd })
+
+  return { kits, cloths, sails, boat, boatAt, koi, fireAt, scopeEye, orrery, orreryAt, hub, hubYaw, beacon, tower, rings, ceils, lamps, glows, levels, roofSpots, roofMoss, vines, bushes, boxBeds, crown, beams, padFlowers, chimneys, ...far }
+}
+export type Tools = {
+  into: (x: number, z: number) => void
+  kit: () => Kit
+  cloth: () => Kit
+  lamp: (p: THREE.Vector3, color: THREE.Color, intensity: number, reach: number, halo?: number) => void
+  glows: Glow[]
+  levels: Level[]
+  rings: Ring[]
+  ceils: Level[]
+  crown: { c: THREE.Vector3; r: number; kind?: number; share?: number }[]
+  bushes: THREE.Vector3[]
+  chimneys: THREE.Vector3[]
+  boxBeds: THREE.Vector3[]
+  padFlowers: THREE.Vector3[]
+  post: (x: number, z: number, ry: number) => THREE.Vector3
+  stoneLantern: (x: number, z: number, ry: number) => void
+  hangLantern: (x: number, y: number, z: number) => void
+  bunting: (a: THREE.Vector3, b: THREE.Vector3, k: number, n?: number) => void
+  wall: (pts: [number, number][], h?: number) => void
+  fence: (pts: [number, number][], h?: number) => void
+  pebbles: THREE.BufferGeometry[]
+  rnd: () => number
 }

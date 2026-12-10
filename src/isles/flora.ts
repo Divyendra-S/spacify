@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { CASTER, CASTER_FAR } from '../render/shadows'
 import { LIT_GLSL, litUniforms } from './look'
 import { GROUND_GLSL } from './land'
-import { FIELD, MAP, MAPPED, PLAZA, groundY, inIsle, mapAt, rng } from './shape'
+import { FIELD, MAPPED, MAP_GLSL, PLAZA, REGIONS, groundY, inIsle, mapAt, mapU, regionOf, rng } from './shape'
 import type { buildVillage } from './village'
 
 // What grows on the main isle (AGENTS.md "The Isles"). Grass as the dome's is (city/grass.ts, after Small Magic): a
@@ -14,20 +14,19 @@ import type { buildVillage } from './village'
 // Everything here is lit per vertex: thin things, and a lot of them.
 
 type Village = ReturnType<typeof buildVillage>
-const TILE = 46, CHUNKS = 4, BLADES = 330_000
+const TILE = 34, CHUNKS = 4, BLADES = 560_000, FADE = new THREE.Vector4(11, 16, 3, 0)
 
 const GRASS_VERT = /* glsl */ `
   ${LIT_GLSL}
   ${GROUND_GLSL}
-  uniform sampler2D uMap;
+  ${MAP_GLSL}
   uniform vec4 uFade; // where blades start to thin, where they're gone, how ragged that is
   attribute vec4 seed;
   varying vec3 vC;
-  vec4 mapAt(vec2 xz) { return texture2D(uMap, xz / ${(2 * MAP.half).toFixed(1)} + 0.5); }
   void main() {
     vec2 cell = seed.xy * ${TILE.toFixed(1)};
     vec2 w = cell + floor((uEye.xz - cell) / ${TILE.toFixed(1)} + 0.5) * ${TILE.toFixed(1)};
-    vec4 m = mapAt(w);
+    vec4 m = inMap(w) ? mapAt(w) : vec4(-20.0, 0.0, 0.0, 0.0);
     float dist = distance(w, uEye.xz);
     // (far off, fewer blades and wider: a third of them go by the fade's start)
     float thin = smoothstep(uFade.x * 0.4, uFade.x, dist), pick = fract(seed.z * 7.13 + seed.w * 3.71);
@@ -41,7 +40,7 @@ const GRASS_VERT = /* glsl */ `
     // clumps: taller in a tuft's middle, leaning out from it
     vec2 cq = w * 0.075;
     float cl = cells(cq), clx = cells(cq + vec2(0.004, 0.0)) - cl, clz = cells(cq + vec2(0.0, 0.004)) - cl;
-    float h = (0.17 + 0.3 * seed.z * seed.z + 0.18 * nz(w * 0.05)) * (1.3 - 0.6 * cl) * smoothstep(0.05, 0.6, m.a) * (1.0 - 0.75 * m.g) * mix(0.3, 1.0, keep);
+    float h = (0.075 + 0.17 * seed.z * seed.z + 0.09 * nz(w * 0.05)) * (1.3 - 0.6 * cl) * smoothstep(0.05, 0.6, m.a) * (1.0 - 0.75 * m.g) * mix(0.3, 1.0, keep);
     float ang = seed.z * 40.0;
     vec2 face = vec2(cos(ang), sin(ang)), side = vec2(-face.y, face.x);
     // the wind: one gust field over everything, a flutter on top
@@ -54,14 +53,18 @@ const GRASS_VERT = /* glsl */ `
     float ll = length(lean);
     if (ll > 1.4) lean *= 1.4 / ll;
     float t = position.y;
-    vec3 p = root + vec3(lean.x * t * t * h, h * t * (1.0 - 0.35 * min(ll, 1.0) * t), lean.y * t * t * h) + vec3(side.x, 0.0, side.y) * position.x * 0.027 * (1.0 + 2.0 * thin) * (1.0 - t * t);
+    vec3 p = root + vec3(lean.x * t * t * h, h * t * (1.0 - 0.35 * min(ll, 1.0) * t), lean.y * t * t * h) + vec3(side.x, 0.0, side.y) * position.x * 0.0105 * (1.0 + 2.6 * thin) * (1.0 - t * t);
     vec4 wp = modelMatrix * vec4(p, 1.0);
     // a rounded blade: its normal turns across it, and toward the ground's own with distance
     vec3 nb = normalize(vec3(face.x, 0.0, face.y) * 0.87 + vec3(side.x, 0.0, side.y) * position.x * 0.5 + vec3(lean.x, 0.0, lean.y) * 0.3);
     vec3 n = normalize(mix(nb, vec3(0.0, 1.0, 0.0), 0.68 + 0.27 * thin));
-    vec3 g = grassCol(w) * (0.95 + 0.1 * seed.w + 0.2 * smoothstep(0.35, 0.8, gust));
-    vec3 tip = g * 1.16 + vec3(0.06, 0.05, -0.01), base = g * vec3(0.8, 0.86, 0.8);
-    vec3 alb = mix(base, tip, t * t);
+    // (each blade a little its own: some darker, a few gone dry and straw-gold; dark down at the roots, in the
+    // shade of the rest)
+    float hue = fract(seed.z * 13.7 + seed.w * 5.3);
+    vec3 g = grassCol(w) * (0.9 + 0.2 * seed.w + 0.2 * smoothstep(0.35, 0.8, gust)) * mix(0.8, 1.0, step(0.3, hue));
+    g = mix(g, g * vec3(1.2, 1.05, 0.6) + vec3(0.03, 0.02, 0.0), step(0.92, hue) * 0.75);
+    vec3 tip = g * 1.16 + vec3(0.06, 0.05, -0.01), base = g * vec3(0.48, 0.56, 0.48);
+    vec3 alb = mix(base, tip, smoothstep(0.0, 0.85, t));
     // light: the sun (through its shadows, and the clouds'), the sky, and the sun through the blade from behind
     float sh = sunShadow(wp.xyz, vec3(0.0, 1.0, 0.0)) * cloudShadow(wp.xz + uEye.xz);
     float sun = smoothstep(-0.35, 0.7, dot(n, uSun)) * sh * mix(0.78, 1.0, t);
@@ -90,16 +93,16 @@ const LIGHT_VARY = /* glsl */ `
 
 export type Flora = { group: THREE.Group; leaves: THREE.Mesh; update: (eye: THREE.Vector3) => void }
 
-export function buildFlora(map: THREE.Texture, village: Village): Flora {
+export function buildFlora(village: Village): Flora {
   const group = new THREE.Group()
-  const uniforms = { ...litUniforms(), uMap: { value: map } }
+  const uniforms = { ...litUniforms(), ...mapU }
   const rnd = rng(9)
 
   // ---- grass
   const blade = new THREE.BufferGeometry()
-  blade.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0.38, 0, 1, 0.38, 0, -1, 0.72, 0, 1, 0.72, 0, 0, 1, 0], 3))
-  blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6])
-  const grassMat = new THREE.ShaderMaterial({ uniforms: { ...uniforms, uFade: { value: new THREE.Vector4(15, 22, 4, 0) } }, vertexShader: GRASS_VERT, fragmentShader: PASS_FRAG })
+  blade.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0.5, 0, 1, 0.5, 0, 0, 1, 0], 3))
+  blade.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4])
+  const grassMat = new THREE.ShaderMaterial({ uniforms: { ...uniforms, uFade: { value: FADE } }, vertexShader: GRASS_VERT, fragmentShader: PASS_FRAG })
   const chunks: { x: number; z: number; mesh: THREE.Mesh; half: number; r0: number }[] = []
   const SPOTS = [[0, 0], [-1, -1], [1, -1], [-1, 1], [1, 1]]
   const per = Math.round(BLADES / (CHUNKS * CHUNKS)), size = TILE / CHUNKS
@@ -129,21 +132,25 @@ export function buildFlora(map: THREE.Texture, village: Village): Flora {
     return u < 0.3 ? 0 : u < 0.55 ? 1 : u < 0.68 ? 2 : u < 0.86 ? 3 : 5
   }
   const onLand = (x: number, z: number) => MAPPED.some(s => inIsle(s, x, z, 1.2))
-  for (let tries = 0; tries < 600_000 && flowers.length < 34_000; tries++) {
-    const x = (rnd() * 2 - 1) * MAP.half, z = (rnd() * 2 - 1) * MAP.half
-    mapAt(x, z, m4)
-    if (m4[2] < 0.05 || rnd() > m4[2]) continue
-    if (!onLand(x, z)) continue
-    const type = pick()
-    flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: (type === 3 ? 0.8 : 0.75) + rnd() * 0.5, type })
-  }
-  // a sprinkle of small ones in all the grass
-  for (let tries = 0; tries < 240_000 && flowers.length < 44_000; tries++) {
-    const x = (rnd() * 2 - 1) * MAP.half, z = (rnd() * 2 - 1) * MAP.half
-    mapAt(x, z, m4)
-    if (m4[3] < 0.6 || rnd() < 0.7) continue
-    if (!onLand(x, z)) continue
-    flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: 0.5 + rnd() * 0.3, type: rnd() < 0.6 ? 0 : 5 })
+  // (in each region's map: the village's gets the most)
+  for (const [ri, r] of REGIONS.entries()) {
+    const want = flowers.length + (ri ? 9_000 : 34_000), want2 = want + (ri ? 4_000 : 10_000)
+    for (let tries = 0; tries < 600_000 && flowers.length < want; tries++) {
+      const x = r.x + (rnd() * 2 - 1) * r.half, z = r.z + (rnd() * 2 - 1) * r.half
+      mapAt(x, z, m4)
+      if (m4[2] < 0.05 || rnd() > m4[2]) continue
+      if (!onLand(x, z)) continue
+      const type = pick()
+      flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: (type === 3 ? 0.8 : 0.75) + rnd() * 0.5, type })
+    }
+    // a sprinkle of small ones in all the grass
+    for (let tries = 0; tries < 240_000 && flowers.length < want2; tries++) {
+      const x = r.x + (rnd() * 2 - 1) * r.half, z = r.z + (rnd() * 2 - 1) * r.half
+      mapAt(x, z, m4)
+      if (m4[3] < 0.6 || rnd() < 0.7) continue
+      if (!onLand(x, z)) continue
+      flowers.push({ p: new THREE.Vector3(x, groundY(x, 0, z), z), s: 0.5 + rnd() * 0.3, type: rnd() < 0.6 ? 0 : 5 })
+    }
   }
   // the mill's field: lavender in rows, a tuft every few hands along each
   for (let z = FIELD.z0 + 0.6; z < FIELD.z1 - 0.3; z += 1.1)
@@ -402,11 +409,12 @@ export function buildFlora(map: THREE.Texture, village: Village): Flora {
   group.add(shade)
 
   const update = (eye: THREE.Vector3) => {
+    const r = regionOf(eye.x, eye.z)
     for (const c of chunks) {
       const x = c.x + Math.round((eye.x - c.x) / TILE) * TILE, z = c.z + Math.round((eye.z - c.z) / TILE) * TILE
       const s = (c.mesh.geometry as THREE.InstancedBufferGeometry).boundingSphere!
-      const far = Math.hypot(x - eye.x, z - eye.z) > 22 + 2 + s.radius
-      const outside = Math.hypot(x, z) > MAP.half + s.radius
+      const far = Math.hypot(x - eye.x, z - eye.z) > FADE.y + 2 + s.radius
+      const outside = Math.abs(x - r.x) > r.half + s.radius || Math.abs(z - r.z) > r.half + s.radius
       c.mesh.visible = !far && !outside
       if (!c.mesh.visible) continue
       // (its ball spans the ground's heights under it: off an isle the map reads -20, so those don't count)

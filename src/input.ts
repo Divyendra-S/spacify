@@ -11,6 +11,7 @@ export class Controls {
 
   constructor(private readonly el: HTMLElement) {
     addEventListener('keydown', e => {
+      if (e.target instanceof HTMLInputElement) return
       if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault()
       this.keys.add(e.code)
       if (e.code === 'BracketLeft' || e.code === 'BracketRight') {

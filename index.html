@@ -24,6 +24,15 @@
       .isbtn { pointer-events: auto; cursor: pointer; font: inherit; font-size: 12px; letter-spacing: 0.1em; color: #fff; background: #0006; border: 1px solid #ffffff44; border-radius: 16px; padding: 6px 14px; backdrop-filter: blur(4px); }
       .isbtn:hover { background: #fff2; }
       .isbtn kbd { margin-left: 6px; padding: 0 5px; border: 1px solid #ffffff55; border-radius: 3px; font-size: 10px; opacity: 0.7; }
+      #spells { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; }
+      #spells button { pointer-events: auto; position: relative; width: 46px; height: 46px; font-size: 21px; color: #fff; background: #0006; border: 1px solid #ffffff33; border-radius: 11px; cursor: pointer; backdrop-filter: blur(4px); text-shadow: 0 0 8px #fff8; }
+      #spells button:hover { background: #fff2; }
+      #spells button.on { border-color: #fff; background: #ffffff30; box-shadow: 0 0 16px #ffffff70; }
+      #spells kbd { position: absolute; top: 2px; left: 5px; font-size: 9px; opacity: 0.6; text-shadow: none; }
+      #spells div { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; letter-spacing: 0.06em; transition: opacity 0.5s; }
+      #spells div b { letter-spacing: 0.18em; text-transform: uppercase; margin-right: 8px; }
+      body.spells #help { bottom: 104px; }
+      body.spells #reticle { display: block; }
       #scope { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 50%, transparent 0, transparent 37vmin, #000d 39vmin, #000 60vmin); box-shadow: inset 0 0 0 100vmax #0000; }
       #help kbd { display: inline-block; min-width: 14px; padding: 0 5px; margin-right: 4px; border: 1px solid #ffffff55; border-radius: 3px; text-align: center; }
       #mode { bottom: 22px; right: 26px; text-align: right; letter-spacing: 0.25em; font-size: 11px; text-transform: uppercase; }
@@ -34,9 +43,28 @@
       #marker { left: 0; top: 0; display: none; }
       #marker i { position: absolute; left: -7px; top: -7px; width: 12px; height: 12px; border: 1.5px solid #7fd8ff; transform: rotate(45deg); }
       #marker span { position: absolute; left: 14px; top: -8px; font-size: 11px; color: #bfeaff; white-space: nowrap; }
-      #bubble { left: 0; top: 0; display: none; max-width: 30ch; padding: 5px 10px 6px; border-radius: 9px; background: #fbf6e8ee; color: #2a2620; text-shadow: none; font: 13px/1.35 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
-      #bubble::after { content: ''; position: absolute; left: calc(50% - 6px); bottom: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: #fbf6e8ee; }
-      #bubble b { display: block; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a6a2a; }
+      #atlas { display: none; position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; pointer-events: auto; background: #1a1410e8; padding: 14px; border-radius: 14px; border: 1px solid #ffffff33; }
+      #atlas.on { display: block; }
+      #atlas .at-head { display: flex; justify-content: space-between; align-items: baseline; color: #fff; font-size: 12px; letter-spacing: 0.12em; margin-bottom: 8px; }
+      #atlas .at-head span { opacity: 0.7; letter-spacing: 0.04em; }
+      #atlas canvas { border-radius: 8px; display: block; cursor: pointer; }
+      #atlas .at-stops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      #talk { display: none; left: 50%; bottom: 84px; transform: translateX(-50%); width: min(600px, 92vw); box-sizing: border-box; z-index: 5; pointer-events: auto; padding: 14px 16px 12px; border-radius: 14px; background: #fbf6e8f4; color: #2a2620; text-shadow: none; box-shadow: 0 10px 30px #0005; font: 14px/1.45 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
+      #talk.on { display: block; }
+      #talk b { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a6a2a; }
+      #talk span { margin-left: 10px; font-size: 11px; opacity: 0.6; }
+      #talk i { display: block; margin-top: 8px; font-size: 12px; opacity: 0.55; }
+      #talk i:empty { display: none; }
+      #talk p { margin: 6px 0 12px; font-size: 16px; }
+      #talk .tk-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+      #talk .isbtn { color: #2a2620; background: #0000000d; border-color: #00000022; letter-spacing: 0.02em; font-size: 13px; }
+      #talk .isbtn:hover { background: #0000001f; }
+      #talk .isbtn kbd { border-color: #0003; }
+      #talk input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid #0002; background: #fff; color: #2a2620; font: inherit; outline: none; }
+      #talk input:focus { border-color: #9a6a2a; }
+      #bubble, .bubble { left: 0; top: 0; display: none; max-width: 30ch; padding: 5px 10px 6px; border-radius: 9px; background: #fbf6e8ee; color: #2a2620; text-shadow: none; font: 13px/1.35 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
+      #bubble::after, .bubble::after { content: ''; position: absolute; left: calc(50% - 6px); bottom: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: #fbf6e8ee; }
+      #bubble b, .bubble b { display: block; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a6a2a; }
       #perf { top: 60px; right: 26px; font-size: 11px; white-space: pre; text-align: right; background: #000a; padding: 6px 10px; display: none; }
       body.perf #perf { display: block; }
       #start { left: 50%; bottom: 16%; transform: translateX(-50%); text-align: center; font-size: 12px; letter-spacing: 0.14em; line-height: 2.2; }

@@ -341,7 +341,7 @@ export function buildSky(beacon: THREE.Vector3) {
     if (s.ruin !== 'temple') continue
     const h = 900
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(3, 6, h, 24, 1, true).translate(s.x, s.y + 9.5 + h / 2, s.z),
+      new THREE.CylinderGeometry(6, 1.6, h, 24, 1, true).translate(s.x, s.y + 20.5 + h / 2, s.z), // (up from over the gate, which stays open)
       new THREE.ShaderMaterial({
         uniforms,
         transparent: true,

@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { LIT_GLSL, SKY_GLSL, litUniforms } from './look'
 import { NIGHT_GLSL, atNight } from './night'
-import { FAR, MAPPED, MAP, POND, STREAM, rimAt, rng, topOf } from './shape'
+import { CRATER_GLSL, FAR, HALO, HUB, LAKE, LAKE_W, MAPPED, MAP_GLSL, OUTFLOW, POND, SKIES, SPOUT, STREAM, inIsle, mapU, rimAt, rng, skyLip, topOf } from './shape'
 
 // Water on the Isles (AGENTS.md "The Isles"), after water-world by Techartist (MIT, LICENSES/water-world.txt): the
 // pond and the stream out of it are one flat sheet at the water's level, drawn where the ground (the map) is under it.
@@ -11,36 +11,55 @@ import { FAR, MAPPED, MAP, POND, STREAM, rimAt, rng, topOf } from './shape'
 // reflected (the same sky as overhead), and what stands round the pond in a small mirror rendered from under the water
 // when the pond's in view; the low sun and the lanterns glinting in it. And the falls: off the stream's lip and off
 // the far isles, curtains that tear into ropes and threads as they fall (v counts fall time, so it speeds up as it
-// goes), with drops thrown clear.
+// goes), with drops thrown clear. Mirrormere's lake is the same water in another sheet (the same program, its own
+// uniforms): longer waves, its floor a drowned engine (basalt in hexagons, seams alight in pulses, a dial round the
+// hub), glowing where it's stirred at night; its falls land in it, churning it white (the Halo's thirty streams in a
+// ring), and it spills over its lip in a fall of its own.
 
 export const REFLECT = 4 // the layer the mirror's camera sees
 const RIPS = 6
 const FISH = 9
 
 const _rnd = rng(77)
-// eight waves: (kx, kz, amplitude, angular speed), short and gentle (a pond)
-const WAVES = Array.from({ length: 8 }, (_, i) => {
-  const a = 0.6 + (_rnd() - 0.5) * 2.2, lambda = 0.35 + 1.4 * Math.pow(i / 7, 1.5) + _rnd() * 0.2, k = (2 * Math.PI) / lambda
-  return new THREE.Vector4(Math.cos(a) * k, Math.sin(a) * k, (0.035 + 0.03 * _rnd()) / k, Math.sqrt(9.8 * k * Math.tanh(k * 0.8)))
+// eight waves: (kx, kz, amplitude, angular speed), short and gentle on the pond, longer on the lake
+const waves = (l0: number, l1: number, deep: number) => Array.from({ length: 8 }, (_, i) => {
+  const a = 0.6 + (_rnd() - 0.5) * 2.2, lambda = l0 + l1 * Math.pow(i / 7, 1.5) + _rnd() * 0.2, k = (2 * Math.PI) / lambda
+  return new THREE.Vector4(Math.cos(a) * k, Math.sin(a) * k, (0.035 + 0.03 * _rnd()) / k, Math.sqrt(9.8 * k * Math.tanh(k * deep)))
 })
+const FEET = 4
+const HUB_FISH = { x: LAKE.x - 10, z: LAKE.z + 10 } // (the middle of where the lake's fish wander)
 
-export function buildWater(map: THREE.Texture) {
+export function buildWater() {
   const W = POND.y
   const rt = new THREE.WebGLRenderTarget(64, 64, { type: THREE.HalfFloatType })
-  const uniforms = {
-    ...litUniforms(),
-    uMap: { value: map },
-    uRefl: { value: rt.texture },
-    uReflMat: { value: new THREE.Matrix4() },
-    uLevel: { value: W },
-    uWaves: { value: WAVES },
-    uRip: { value: Array.from({ length: RIPS }, () => new THREE.Vector4(0, 0, -99, 0)) },
-    uFish: { value: Array.from({ length: FISH }, () => new THREE.Vector4(0, 0, 0, 0)) }, // x, z, heading, size
-    uStream: { value: new THREE.Vector4(STREAM.x0, STREAM.z0, STREAM.x1, STREAM.z1) },
-    uAbsorb: { value: new THREE.Vector3(0.46, 0.12, 0.085) },
-    uScatter: { value: new THREE.Color(0.06, 0.15, 0.27).multiplyScalar(2.3) },
+  const uRefl = { value: rt.texture }, uReflMat = { value: new THREE.Matrix4() }
+  // (one body of water's own: its level, its waves, its rings, its fish, its stream, its colour, where falls land in it)
+  const bodyUniforms = (level: number, w: THREE.Vector4[], stream: number[], half: number, absorb: THREE.Vector3, scatter: THREE.Color, lagoon: number) => {
+    const u = {
+      ...litUniforms(),
+      ...mapU,
+      uRefl,
+      uReflMat,
+      uMirror: { value: 0 },
+      uLevel: { value: level },
+      uWaves: { value: w },
+      uRip: { value: Array.from({ length: RIPS }, () => new THREE.Vector4(0, 0, -99, 0)) },
+      uFish: { value: Array.from({ length: FISH }, () => new THREE.Vector4(0, 0, 0, 0)) }, // x, z, heading, size
+      uStream: { value: new THREE.Vector4(...stream) },
+      uHalf: { value: half },
+      uAbsorb: { value: absorb },
+      uScatter: { value: scatter },
+      uFoot: { value: Array.from({ length: FEET }, () => new THREE.Vector4(0, 0, 1, 0)) }, // x, z, radius, how hard
+      uLagoon: { value: lagoon },
+      uMosaic: { value: new THREE.Vector3(HUB.x, HUB.z, 22) }, // (the lake's dial: its middle, its inner radius)
+      uRing: { value: new THREE.Vector4(0, 0, 0, 0) },
+    }
+    atNight(u.uScatter, lagoon ? '#0c2a48' : '#10224a', 0.6)
+    return u
   }
-  atNight(uniforms.uScatter, '#10224a', 0.6)
+  const uniforms = bodyUniforms(W, waves(0.35, 1.4, 0.8), [STREAM.x0, STREAM.z0, STREAM.x1, STREAM.z1], STREAM.half, new THREE.Vector3(0.46, 0.12, 0.085), new THREE.Color(0.06, 0.15, 0.27).multiplyScalar(2.3), 0)
+  const oc = Math.cos(OUTFLOW.a), os = Math.sin(OUTFLOW.a), oR = rimAt(LAKE, OUTFLOW.a)
+  const lakeU = bodyUniforms(LAKE_W, waves(0.5, 5.5, 6), [LAKE.x + oc * (oR - 24), LAKE.z + os * (oR - 24), OUTFLOW.x, OUTFLOW.z], OUTFLOW.half, new THREE.Vector3(0.36, 0.09, 0.06), new THREE.Color(0.02, 0.12, 0.2).multiplyScalar(2.3), 1)
   // the sheet: a disc for the pond and a strip down the stream
   const len = Math.hypot(STREAM.x1 - STREAM.x0, STREAM.z1 - STREAM.z0)
   const strip = new THREE.PlaneGeometry(len, 2 * STREAM.half + 2, 1, 1)
@@ -49,10 +68,9 @@ export function buildWater(map: THREE.Texture) {
     .translate((STREAM.x0 + STREAM.x1) / 2, W, (STREAM.z0 + STREAM.z1) / 2)
   const disc = new THREE.CircleGeometry(POND.r + 3.5, 64).rotateX(-Math.PI / 2).translate(POND.x, W, POND.z)
   const sheet = mergeGeometries([disc, strip].map(g => (g.deleteAttribute('uv'), g.deleteAttribute('normal'), g)))!
-  const pond = new THREE.Mesh(
-    sheet,
+  const waterMaterial = (u: typeof uniforms) =>
     new THREE.ShaderMaterial({
-      uniforms,
+      uniforms: u,
       vertexShader: /* glsl */ `
         varying vec3 vPos, vW;
         void main() {
@@ -65,13 +83,16 @@ export function buildWater(map: THREE.Texture) {
         ${LIT_GLSL}
         ${SKY_GLSL}
         ${NIGHT_GLSL}
-        uniform sampler2D uMap, uRefl;
+        uniform sampler2D uRefl;
+        ${MAP_GLSL}
+        ${CRATER_GLSL}
         uniform mat4 uReflMat;
-        uniform float uLevel;
-        uniform vec4 uWaves[8], uRip[${RIPS}], uStream, uFish[${FISH}];
-        uniform vec3 uAbsorb, uScatter;
+        uniform float uLevel, uMirror, uHalf, uLagoon;
+        uniform vec4 uWaves[8], uRip[${RIPS}], uStream, uFish[${FISH}], uFoot[${FEET}], uRing;
+        uniform vec3 uAbsorb, uScatter, uMosaic;
         varying vec3 vPos, vW;
-        float groundAt(vec2 xz) { return texture2D(uMap, xz / ${(2 * MAP.half).toFixed(1)} + 0.5).r; }
+        // (off the eye's region's map, seen from afar: a few metres deep everywhere)
+        float groundAt(vec2 xz) { return inMap(xz) ? mapAt(xz).r : uLevel - 3.0; }
         // the rings from someone wading, or a stone thrown in: (x, z, when, how hard)
         vec2 rings(vec2 p, out float foam) {
           vec2 s = vec2(0.0);
@@ -93,10 +114,10 @@ export function buildWater(map: THREE.Texture) {
           vec2 sa = uStream.xy, sb = uStream.zw, sv = sb - sa;
           float st = dot(xz - sa, sv) / dot(sv, sv);
           float sd = length(xz - sa - sv * clamp(st, 0.0, 1.0));
-          if (st > 1.0 && sd < ${(STREAM.half + 1.5).toFixed(1)}) discard;
-          float depth = uLevel - groundAt(xz);
-          if (depth < 0.0) discard;
-          float inStream = (1.0 - smoothstep(${(STREAM.half + 0.5).toFixed(1)}, ${(STREAM.half + 1.5).toFixed(1)}, sd)) * smoothstep(-0.05, 0.05, st);
+          if (st > 1.0 && sd < uHalf + 1.5) discard;
+          float g0 = groundAt(xz), depth = uLevel - g0;
+          if (depth < 0.0 || g0 < -19.0) discard;
+          float inStream = (1.0 - smoothstep(uHalf + 0.5, uHalf + 1.5, sd)) * smoothstep(-0.05, 0.05, st);
           float dist = length(vPos);
           vec3 V = -vPos / max(dist, 1e-4);
           // the waves (slopes), and in the stream ripples running with it
@@ -112,6 +133,30 @@ export function buildWater(map: THREE.Texture) {
           slope = mix(slope, vec2(hx - h0, hz - h0) / e * 0.9, inStream);
           float ringFoam;
           slope += rings(xz, ringFoam);
+          // where a fall lands: churned, rings running out from it, white
+          float churn = 0.0;
+          for (int i = 0; i < ${FEET}; i++) {
+            vec4 f = uFoot[i];
+            if (f.w <= 0.0) continue;
+            vec2 d = xz - f.xy;
+            float r = length(d) + 1e-3, k = exp(-r * r / (f.z * f.z));
+            if (r > f.z * 4.0) continue;
+            vec2 q = xz * 0.9 + vec2(0.0, uNow * 2.3);
+            slope += (vec2(nz(q * 0.5), nz2(q * 0.5 + 3.0)) - 0.5) * 2.4 * k * f.w;
+            slope += (d / r) * sin(r * 3.2 - uNow * 7.0) * 0.18 * exp(-r / (f.z * 1.6)) * f.w;
+            churn = max(churn, k * f.w * (0.6 + 0.7 * nz(xz * 1.3 - vec2(uNow * 0.9, uNow * 1.4))));
+          }
+          // (and a ring where a round fall lands: x, z, radius, how hard)
+          if (uRing.w > 0.0) {
+            vec2 d = xz - uRing.xy;
+            float rl = length(d) + 1e-3, e = rl - uRing.z, k = exp(-e * e / 5.0) * uRing.w;
+            if (abs(e) < 9.0) {
+              vec2 q = xz * 0.9 + vec2(0.0, uNow * 2.3);
+              slope += (vec2(nz(q * 0.5), nz2(q * 0.5 + 3.0)) - 0.5) * 2.4 * k;
+              slope += (d / rl) * sign(e) * sin(abs(e) * 3.2 - uNow * 7.0) * 0.18 * exp(-abs(e) / 3.0) * uRing.w;
+              churn = max(churn, k * (0.6 + 0.7 * nz(xz * 1.3 - vec2(uNow * 0.9, uNow * 1.4))));
+            }
+          }
           // rain: drops landing, a ring from each (a drop in each cell of a 0.5 m grid, each at its own moment)
           if (uRain > 0.01) {
             vec2 cell = floor(xz * 2.0);
@@ -138,6 +183,29 @@ export function buildWater(map: THREE.Texture) {
           float c = cells(b * 0.17);
           vec3 bed = mix(vec3(0.42, 0.38, 0.3), vec3(0.6, 0.55, 0.46), smoothstep(0.2, 0.5, c));
           bed = mix(bed, vec3(0.16, 0.28, 0.1), smoothstep(0.55, 0.75, nz(b * 0.05)) * 0.7);
+          float glow = 0.0; // (the drowned engine's light, seen through the water)
+          if (uLagoon > 0.5) {
+            // Mirrormere's floor: a drowned engine. Basalt in hexagons, as the shore's; its seams alight, in pulses running
+            // out from the hub. Round the hub, a dial: rings, a band of marks turning one
+            // way and a band of glyphs the other
+            vec3 hx = hexCell(b / 1.7);
+            float id = fract(sin(dot(hx.yz, vec2(12.9898, 78.233))) * 43758.5453);
+            bed = mix(vec3(0.07, 0.08, 0.1), vec3(0.2, 0.21, 0.24), id) * mix(0.45, 1.0, smoothstep(0.015, 0.05, hx.x));
+            vec2 hq = b - uMosaic.xy;
+            float rh = length(hq), wave = pow(0.5 + 0.5 * sin(rh * 0.09 - uNow * 1.3), 3.0);
+            glow = (1.0 - smoothstep(0.0, 0.035, hx.x)) * smoothstep(0.45, 0.6, nz(hx.yz * 0.09 + 1.0)) * (0.25 + 0.75 * wave);
+            float rr = rh - uMosaic.z;
+            if (rr > -0.5 && rr < 17.0) {
+              float a = atan(hq.y, hq.x) / 6.2832;
+              float ring = 0.0;
+              for (int k = 0; k < 4; k++) ring = max(ring, 1.0 - smoothstep(0.08, 0.22, abs(rr - vec4(0.0, 5.0, 11.0, 16.5)[k])));
+              float tick = (1.0 - smoothstep(0.04, 0.1, abs(fract(a * 96.0 + uNow * 0.4) - 0.5) * 2.0)) * step(0.6, rr) * step(rr, 4.4) * mix(0.5, 1.0, step(0.75, fract(a * 24.0 + uNow * 0.1)));
+              float gs = floor(a * 40.0 - uNow * 0.25), gl = fract(a * 40.0 - uNow * 0.25), gy = (rr - 5.0) / 6.0;
+              float glyph = step(5.6, rr) * step(rr, 10.4) * step(0.12, gl) * step(gl, 0.88) * step(0.5, fract(sin(gs * 12.9898 + floor(gy * 4.0) * 78.233) * 43758.5453));
+              glow = max(glow, ring + tick * 0.8 + glyph * 0.45 * (0.6 + 0.4 * wave));
+              bed = mix(bed, vec3(0.1, 0.11, 0.13), step(-0.5, rr) * step(rr, 17.0) * 0.6);
+            }
+          }
           float cc = abs(nz(b * 0.21 + uNow * vec2(0.012, 0.008)) - nz2(b * 0.26 - uNow * vec2(0.01, 0.014)));
           float caust = 0.55 + 1.7 * (1.0 - smoothstep(0.0, 0.05, cc)) * (1.0 - smoothstep(0.3, 2.0, d2) * 0.5);
           float sun = sunShadow(vPos + vec3(0.0, -d2, 0.0), vec3(0.0, 1.0, 0.0)) * cloudShadow(b + uEye.xz);
@@ -161,11 +229,13 @@ export function buildWater(map: THREE.Texture) {
             if (a <= 0.0) continue;
             float pat = nz(l * 0.6 + fi * 0.37);
             vec3 base = mod(fi, 3.0) < 1.0 ? vec3(1.0, 0.42, 0.1) : mod(fi, 3.0) < 2.0 ? vec3(1.0, 0.72, 0.22) : vec3(0.95, 0.3, 0.16);
+            if (uLagoon > 0.5) base = mod(fi, 3.0) < 1.0 ? vec3(0.2, 0.75, 1.0) : mod(fi, 3.0) < 2.0 ? vec3(0.9, 0.3, 1.0) : vec3(0.85, 0.9, 0.95);
             vec3 fc = mix(base, vec3(0.95, 0.93, 0.9), smoothstep(0.5, 0.56, pat));
             fc = mix(fc, vec3(0.06, 0.05, 0.05), smoothstep(0.66, 0.7, nz2(l * 0.9 + fi)) * step(1.5, mod(fi, 4.0)));
             fc *= (uSunTint * 3.4 * Lw.y * mix(0.45, 1.0, sun) * (0.85 + 0.3 * caust) + uSkyCol * 0.6) * exp(-uAbsorb * fd * 2.2);
-            refr = mix(refr, fc, a * 0.92);
+            refr = mix(refr, fc + base * uLagoon * mix(0.15, 1.2, uNight), a * 0.92); // (the lake's glow, the more by night)
           }
+          refr += vec3(0.12, 0.8, 1.0) * glow * exp(-uAbsorb * pathView * 0.6) * mix(0.7, 2.0, uNight);
           // the sky, and what stands round the pond (the mirror: alpha where something was drawn)
           vec3 R = reflect(-V, N);
           R.y = abs(R.y) + 0.02;
@@ -174,7 +244,7 @@ export function buildWater(map: THREE.Texture) {
           vec4 rc = uReflMat * vec4(vPos, 1.0);
           vec2 ruv = rc.xy / rc.w * 0.5 + 0.5 + vec2(slope.x, slope.y) * 0.03 / (1.0 + dist * 0.03);
           vec4 mr = texture2D(uRefl, clamp(ruv, 0.001, 0.999));
-          refl = mix(refl, mr.rgb, mr.a * step(0.0, rc.w));
+          refl = mix(refl, mr.rgb, min(mr.a, 1.0) * step(0.0, rc.w) * uMirror); // (additive sparks pile alpha past 1)
           vec3 col = mix(refr, refl, F);
           // glints: the sun, and each lantern
           col += uSunTint * 3.4 * pow(max(dot(R, uSun), 0.0), 600.0) * 30.0 * sun;
@@ -188,35 +258,61 @@ export function buildWater(map: THREE.Texture) {
             float ld = length(L);
             vec3 dd = R - L / ld;
             float dl = dot(dd, lat), dv = length(dd - lat * dl);
-            col += uLampCol[i] * (exp(-dl * dl * 1800.0 - dv * dv * 30.0) * 1.6 + pow(max(dot(R, L / ld), 0.0), 400.0) * 6.0) / (1.0 + ld * ld * 0.004);
+            col += uLampCol[i] * (exp(-dl * dl * 1800.0 - dv * dv * 30.0) * 0.9 + pow(max(dot(R, L / ld), 0.0), 400.0) * 1.6) / (1.0 + ld * ld * 0.004);
           }
           // a pale line where it meets the land, the rings' foam, and white water toward the lip
           float foam = (1.0 - smoothstep(0.02, 0.09, depth + (nz(xz * 0.8 + uNow * 0.02) - 0.5) * 0.08)) * 0.7;
           foam = max(foam, smoothstep(0.4, 0.9, ringFoam * (0.6 + 0.8 * nz2(xz * 0.5))));
           foam = max(foam, smoothstep(0.75, 1.0, st) * inStream * smoothstep(0.35, 0.7, nz(vec2(sd * 0.4, st * 3.0 - uNow * 0.6))));
+          foam = max(foam, smoothstep(0.35, 0.8, churn));
           col = mix(col, lit(vec3(0.85, 0.88, 0.9), vec3(0.0, 1.0, 0.0), vPos, 1.0), foam);
+          // (the lake by night: where it's stirred it glows, and motes of light come and go on it)
+          float mote = step(0.9975, fract(sin(dot(floor(xz * 5.0), vec2(12.9898, 78.233)) + floor(uNow * 2.0 + nz(xz * 0.3) * 4.0)) * 43758.5453));
+          col += vec3(0.15, 0.85, 1.0) * (ringFoam * 0.9 + churn * 0.6 + mote * 1.5 * (1.0 - smoothstep(30.0, 80.0, dist))) * uNight * uLagoon * 1.6;
           gl_FragColor = vec4(air(col, vPos, uSun), 1.0);
         }`,
-    }),
-  )
+    })
+  const pond = new THREE.Mesh(sheet, waterMaterial(uniforms))
   pond.renderOrder = 1
   pond.matrixAutoUpdate = false
+  // Mirrormere's: a fan to 10 m in from the rim (under the beach; past the shore it's discarded), out to the lip in the
+  // notch it spills by
+  const lakePos: number[] = [LAKE.x, LAKE_W, LAKE.z], lakeIdx: number[] = [], LN = 512
+  for (let i = 0; i < LN; i++) {
+    const a = (i / LN) * Math.PI * 2, da = Math.abs(Math.atan2(Math.sin(a - OUTFLOW.a), Math.cos(a - OUTFLOW.a))), R = rimAt(LAKE, a) - (da < (OUTFLOW.half + 1) / oR ? 0.15 : 10)
+    lakePos.push(LAKE.x + Math.cos(a) * R, LAKE_W, LAKE.z + Math.sin(a) * R)
+    lakeIdx.push(0, 1 + ((i + 1) % LN), 1 + i)
+  }
+  const lakeSheet = new THREE.BufferGeometry()
+  lakeSheet.setAttribute('position', new THREE.Float32BufferAttribute(lakePos, 3))
+  lakeSheet.setIndex(lakeIdx)
+  const lake = new THREE.Mesh(lakeSheet, waterMaterial(lakeU))
+  lake.renderOrder = 1
+  lake.matrixAutoUpdate = false
+  // where the falls land in it (and the spout)
+  SKIES.forEach((s, i) => {
+    const lip = skyLip(s), T = Math.sqrt((2 * (lip.y - LAKE_W)) / 9.8), out = rimAt(s, lip.a) - 0.3 + 0.15 + 2.5 * T
+    lakeU.uFoot.value[i].set(s.x + Math.cos(lip.a) * out, s.z + Math.sin(lip.a) * out, 3.2, 1)
+  })
+  lakeU.uFoot.value[3].set(SPOUT.x, SPOUT.z, 1.6, 0.8)
+  lakeU.uRing.value.set(HALO.x, HALO.z, HALO.R + 1.6, 1)
 
   // ---- the falls
   const falls = new THREE.Group()
   const curtains: THREE.BufferGeometry[] = []
   // one fall: from its lip (x, y, z), out along (dx, dz), down `drop` m, `wide` across at the lip
-  const fall = (x: number, y: number, z: number, dx: number, dz: number, drop: number, wide: number, throwV: number) => {
+  // (land: it lands in water, in full view, so it doesn't thin away into the mist as it goes)
+  const fall = (x: number, y: number, z: number, dx: number, dz: number, drop: number, wide: number, throwV: number, land = false, spread = 1.6) => {
     const T = Math.sqrt((2 * drop) / 9.8), N = 26, U = 9, sx = -dz, sz = dx
     const pos: number[] = [], uv: number[] = [], down: number[] = [], idx: number[] = []
     for (let i = 0; i <= N; i++) {
       const k = i / N, t = k * T, out = 0.15 + throwV * t + (i === 0 ? -0.6 : 0), yy = y + 0.04 - 4.9 * t * t
-      const w = wide * (1 + 1.6 * k)
+      const w = wide * (1 + spread * k)
       for (let j = 0; j < U; j++) {
         const u = j / (U - 1), q = (u - 0.5) * w, bow = 0.25 * wide * 0.3 * (1 - (2 * u - 1) ** 2) * Math.min(1, k * 8)
         pos.push(x + dx * (out + bow) + sx * q, yy, z + dz * (out + bow) + sz * q)
         uv.push(u, t)
-        down.push(k)
+        down.push(land ? k * 0.5 : k)
       }
       if (i) for (let j = 0; j < U - 1; j++) {
         const a = (i - 1) * U + j, b = a + U
@@ -238,6 +334,17 @@ export function buildWater(map: THREE.Texture) {
       const a = s.seed * 2.3 + k * 2.4 + r(), R = rimAt(s, a) - 0.3, lx = Math.cos(a) * R, lz = Math.sin(a) * R
       fall(s.x + lx, topOf(s, s.x + lx, s.z + lz) - 0.2, s.z + lz, Math.cos(a), Math.sin(a), s.depth * (0.9 + 0.5 * r()), Math.max(2, s.r * 0.09), 2.5)
     }
+  }
+  // Mirrormere's: one from each isle over it, down into it; and the lake over its lip
+  for (const s of SKIES) {
+    const lip = skyLip(s)
+    fall(lip.x, lip.y, lip.z, Math.cos(lip.a), Math.sin(lip.a), lip.y - LAKE_W, 3.4, 2.5, true)
+  }
+  fall(OUTFLOW.x, LAKE_W, OUTFLOW.z, oc, os, 160, OUTFLOW.half * 2 + 0.3, 3.0)
+  // the Halo's: thirty streams from under its rim all the way round, walling in the islet under it
+  for (let i = 0, N = 30; i < N; i++) {
+    const a = (i / N) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a)
+    fall(HALO.x + c * (HALO.R - 0.15), HALO.y - 1.2, HALO.z + sn * (HALO.R - 0.15), c, sn, HALO.y - 1.2 - LAKE_W, ((2 * Math.PI * HALO.R) / N) * 0.5, 0.5, true, 0.35)
   }
   const curtain = new THREE.Mesh(
     mergeGeometries(curtains)!,
@@ -356,16 +463,25 @@ export function buildWater(map: THREE.Texture) {
   drops.frustumCulled = false
   falls.add(drops)
 
-  // ---- the mirror: from under the water, of what stands round it (layer REFLECT), at a third of the screen's size
+  // ---- the mirror: from under the water, of what stands round it (layer REFLECT), at a third of the screen's size;
+  // for whichever water's near and in view (the pond and the lake are half a kilometre apart: never both)
   const mirror = new THREE.PerspectiveCamera()
   mirror.layers.set(REFLECT)
-  const sphere = new THREE.Sphere(new THREE.Vector3(), POND.r + sl)
-  const centre = new THREE.Vector3((POND.x + STREAM.x1) / 2, W, (POND.z + STREAM.z1) / 2)
+  const BODIES = [
+    { u: uniforms, sphere: new THREE.Sphere(new THREE.Vector3(), POND.r + sl), centre: new THREE.Vector3((POND.x + STREAM.x1) / 2, W, (POND.z + STREAM.z1) / 2), reach: 220 },
+    { u: lakeU, sphere: new THREE.Sphere(new THREE.Vector3(), 125), centre: new THREE.Vector3(LAKE.x, LAKE_W, LAKE.z), reach: 330 },
+  ]
   const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _t = new THREE.Vector3(), _size = new THREE.Vector2(), _clear = new THREE.Color()
-  /** Before the frame: the mirror, if the pond's in view (camWorld: the eye; view: the camera's frustum, camera-relative). */
+  /** Before the frame: the mirror, if water's in view (camWorld: the eye; view: the camera's frustum, camera-relative). */
   const reflect = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, camWorld: THREE.Vector3, view: THREE.Frustum) => {
-    sphere.center.copy(centre).sub(camWorld)
-    if (sphere.center.length() > 220 || !view.intersectsSphere(sphere)) return false
+    let body: (typeof BODIES)[number] | null = null
+    for (const b of BODIES) {
+      b.u.uMirror.value = 0
+      b.sphere.center.copy(b.centre).sub(camWorld)
+      if (!body && b.sphere.center.length() < b.reach && view.intersectsSphere(b.sphere)) body = b
+    }
+    if (!body) return false
+    body.u.uMirror.value = 1
     renderer.getDrawingBufferSize(_size)
     const w = Math.max(64, Math.round(_size.x * 0.35)), h = Math.max(64, Math.round(_size.y * 0.35))
     if (rt.width !== w || rt.height !== h) rt.setSize(w, h)
@@ -374,7 +490,7 @@ export function buildWater(map: THREE.Texture) {
     mirror.near = 0.1
     mirror.far = 6000
     mirror.updateProjectionMatrix()
-    const lift = W - camWorld.y
+    const lift = body.u.uLevel.value - camWorld.y
     _f.set(0, 0, -1).applyQuaternion(camera.quaternion)
     _u.set(0, 1, 0).applyQuaternion(camera.quaternion)
     mirror.position.set(0, 2 * lift, 0)
@@ -389,54 +505,58 @@ export function buildWater(map: THREE.Texture) {
     renderer.render(scene, mirror)
     renderer.setRenderTarget(target)
     renderer.setClearColor(_clear, alpha)
-    uniforms.uReflMat.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse)
+    uReflMat.value.multiplyMatrices(mirror.projectionMatrix, mirror.matrixWorldInverse)
     return true
   }
 
-  // ---- ripples: a ring where something meets the water
+  // ---- ripples: a ring where something meets the water (the lake's or the pond's, by where)
   let slot = 0
   const ripple = (x: number, z: number, strength: number, now: number) => {
-    uniforms.uRip.value[slot].set(x, z, now, strength)
+    ;(inIsle(LAKE, x, z) ? lakeU : uniforms).uRip.value[slot].set(x, z, now, strength)
     slot = (slot + 1) % RIPS
   }
-  /** Is (x, z) in the water, and how deep (the ground's height there given)? */
-  const depthAt = (ground: number) => W - ground
 
-  // ---- the koi: each wanders to a place in the lake and on to the next, shies from you, now and then rises
-  const fr = rng(808)
-  const fish = Array.from({ length: FISH }, (_, i) => {
-    const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * POND.r * 0.7
-    return { x: POND.x + Math.cos(a) * d, z: POND.z + Math.sin(a) * d, h: fr() * 6.28, v: 0.4, tx: 0, tz: 0, t: 0, size: 0.75 + fr() * 0.45 + (i === 0 ? 0.35 : 0) }
-  })
-  let riseT = 3
-  const hidden = new Uint8Array(FISH) // (one out of the water: isles.ts draws it)
-  const swim = (dt: number, now: number, you: THREE.Vector3) => {
-    for (let i = 0; i < FISH; i++) {
-      const f = fish[i]
-      if ((f.t -= dt) <= 0 || Math.hypot(f.tx - f.x, f.tz - f.z) < 0.6) {
-        const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * (POND.r - 2.2)
-        f.tx = POND.x + Math.cos(a) * d
-        f.tz = POND.z + Math.sin(a) * d
-        f.t = 4 + fr() * 6
+  // ---- fish: the pond's koi, the lake's (bigger, blue and gold and silver); each wanders to a place and on to the
+  // next, shies from you, now and then rises
+  const school = (u: typeof uniforms, cx: number, cz: number, r: number, level: number, seed: number, big: number) => {
+    const fr = rng(seed)
+    const fish = Array.from({ length: FISH }, (_, i) => {
+      const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * r * 0.7
+      return { x: cx + Math.cos(a) * d, z: cz + Math.sin(a) * d, h: fr() * 6.28, v: 0.4, tx: 0, tz: 0, t: 0, size: (0.75 + fr() * 0.45 + (i === 0 ? 0.35 : 0)) * (1 + big) }
+    })
+    let riseT = 3
+    const hidden = new Uint8Array(FISH) // (one out of the water: isles.ts draws it)
+    const swim = (dt: number, now: number, you: THREE.Vector3) => {
+      for (let i = 0; i < FISH; i++) {
+        const f = fish[i]
+        if ((f.t -= dt) <= 0 || Math.hypot(f.tx - f.x, f.tz - f.z) < 0.6) {
+          const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * (r - 2.2)
+          f.tx = cx + Math.cos(a) * d
+          f.tz = cz + Math.sin(a) * d
+          f.t = 4 + fr() * 6
+        }
+        // (away from you, quick, if you're near and in the water or over it)
+        const yd = Math.hypot(f.x - you.x, f.z - you.z), scared = yd < 3.2 + big * 2 && you.y < level + 2.5
+        const want = scared ? Math.atan2(f.z - you.z, f.x - you.x) : Math.atan2(f.tz - f.z, f.tx - f.x)
+        const turn = Math.atan2(Math.sin(want - f.h), Math.cos(want - f.h))
+        f.h += THREE.MathUtils.clamp(turn, -2.2 * dt, 2.2 * dt) * (scared ? 2 : 1)
+        f.v += ((scared ? 1.8 : 0.35 + 0.25 * Math.sin(now * 0.7 + i)) * (1 + big) - f.v) * Math.min(1, dt * 2)
+        f.x += Math.cos(f.h) * f.v * dt
+        f.z += Math.sin(f.h) * f.v * dt
+        // (kept off the shallows)
+        const ox = f.x - cx, oz = f.z - cz, od = Math.hypot(ox, oz), lim = r - 1.6
+        if (od > lim) (f.x = cx + (ox / od) * lim), (f.z = cz + (oz / od) * lim)
+        u.uFish.value[i].set(f.x, f.z, f.h, hidden[i] ? 0 : f.size)
       }
-      // (away from you, quick, if you're near and in the water or over it)
-      const yd = Math.hypot(f.x - you.x, f.z - you.z), scared = yd < 3.2 && you.y < W + 2.5
-      const want = scared ? Math.atan2(f.z - you.z, f.x - you.x) : Math.atan2(f.tz - f.z, f.tx - f.x)
-      const turn = Math.atan2(Math.sin(want - f.h), Math.cos(want - f.h))
-      f.h += THREE.MathUtils.clamp(turn, -2.2 * dt, 2.2 * dt) * (scared ? 2 : 1)
-      f.v += ((scared ? 1.8 : 0.35 + 0.25 * Math.sin(now * 0.7 + i)) - f.v) * Math.min(1, dt * 2)
-      f.x += Math.cos(f.h) * f.v * dt
-      f.z += Math.sin(f.h) * f.v * dt
-      // (kept off the shallows)
-      const ox = f.x - POND.x, oz = f.z - POND.z, od = Math.hypot(ox, oz), lim = POND.r - 1.6
-      if (od > lim) (f.x = POND.x + (ox / od) * lim), (f.z = POND.z + (oz / od) * lim)
-      uniforms.uFish.value[i].set(f.x, f.z, f.h, hidden[i] ? 0 : f.size)
+      if ((riseT -= dt) < 0) {
+        const f = fish[Math.floor(fr() * FISH)]
+        ripple(f.x + Math.cos(f.h) * 0.3, f.z + Math.sin(f.h) * 0.3, 0.45 * (1 + big), now)
+        riseT = 2.5 + fr() * 5
+      }
     }
-    if ((riseT -= dt) < 0) {
-      const f = fish[Math.floor(fr() * FISH)]
-      ripple(f.x + Math.cos(f.h) * 0.3, f.z + Math.sin(f.h) * 0.3, 0.45, now)
-      riseT = 2.5 + fr() * 5
-    }
+    return { fish, hidden, swim }
   }
-  return { pond, falls, reflect, ripple, swim, depthAt, level: W, fish, hidden }
+  const koi = school(uniforms, POND.x, POND.z, POND.r, W, 808, 0), lakeFish = school(lakeU, HUB_FISH.x, HUB_FISH.z, 70, LAKE_W, 809, 0.7)
+  const swim = (dt: number, now: number, you: THREE.Vector3) => (koi.swim(dt, now, you), lakeFish.swim(dt, now, you))
+  return { pond, lake, falls, reflect, ripple, swim, level: W, fish: koi.fish, hidden: koi.hidden }
 }

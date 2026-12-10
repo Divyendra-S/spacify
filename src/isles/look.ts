@@ -3,6 +3,7 @@ import { AIR_GLSL, K, airUniforms } from '../city/air'
 import { LAMP_GLSL, lampUniforms } from '../render/lamps'
 import { SHADOW_GLSL, shadowUniforms } from '../render/shadows'
 import { baseLight } from '../render/lit'
+import { SNOW_GLSL } from './shape'
 
 // The Isles' light (AGENTS.md "The Isles"): an hour before sunset, always. The sun low in the west and warm, the sky's
 // light lavender, so whatever the sun doesn't reach goes violet, never black; the air pink with distance. Colours are in
@@ -136,6 +137,7 @@ export const LIT_GLSL = /* glsl */ `
   ${AIR_GLSL}
   ${SHADOW_GLSL}
   ${LAMP_GLSL}
+  ${SNOW_GLSL}
   uniform vec3 uSun, uBounce;
   uniform sampler2D uNoise;
   float nz(vec2 p) { return texture2D(uNoise, p).r; }
@@ -148,7 +150,9 @@ export const LIT_GLSL = /* glsl */ `
     float nl = dot(n, uSun);
     float sun = smoothstep(-0.12, 0.55, nl);
     if (sun > 0.0) sun *= sunShadow(p, n) * cloudShadow(p.xz + uEye.xz);
-    vec3 sky = mix(uBounce, uSkyCol, 0.5 + 0.5 * n.y);
+    // (off the ground: grass, or at Frostpeak snow)
+    vec3 bounce = mix(uBounce, vec3(0.92, 0.96, 1.08) * dot(uBounce, vec3(0.5, 0.7, 0.3)), snowAt(p.xz + uEye.xz));
+    vec3 sky = mix(bounce, uSkyCol, 0.5 + 0.5 * n.y);
     return alb * (uSunTint * 3.4 * sun + sky * ao) + lampLight(alb, n, p);
   }
 `

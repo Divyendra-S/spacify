@@ -7,7 +7,8 @@ import type { Glow } from './village'
 // glow as if they'd kept the day's light, and white birds wheeling far out. Every one is worked out in the vertex
 // shader from a seed and the time: nothing moves on the CPU.
 
-export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
+export function buildLife(glows: Glow[], fires: THREE.Vector3[]) {
+  const fireAt = fires[0]
   const uniforms = { ...litUniforms(), uViewH: { value: 800 } }
   const r = rng(123)
 
@@ -46,7 +47,7 @@ export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
           vec3 p = position + vec3(sin(uNow * (0.3 + seed.x * 0.4) + seed.y * 20.0) * 1.4, sin(uNow * (0.5 + seed.z * 0.5) + seed.w * 9.0) * 0.4, cos(uNow * (0.25 + seed.y * 0.35) + seed.x * 17.0) * 1.4);
           vec4 v = modelViewMatrix * vec4(p, 1.0);
           float blink = pow(0.5 + 0.5 * sin(uNow * (1.2 + seed.w * 1.8) + seed.z * 30.0), 3.0);
-          vB = blink * (1.0 - smoothstep(30.0, 60.0, -v.z));
+          vB = blink * (1.0 - smoothstep(30.0, 60.0, -v.z)) * smoothstep(0.6, 2.5, -v.z); // (not right at the eye: a white blot)
           gl_PointSize = max(1.5, 0.09 * uViewH * projectionMatrix[1][1] * 0.5 / max(-v.z, 0.1));
           gl_Position = projectionMatrix * v;
         }`,
@@ -165,12 +166,16 @@ export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
         varying vec3 vCol;
         void main() {
           vec4 v = modelViewMatrix * vec4(iG.xyz, 1.0);
-          float d = length(v.xyz), s = iG.w * (1.0 + 0.004 * d);
-          v.xyz *= max(d - s * 0.9, 0.05) / max(d, 1e-3);
-          v.xy += position.xy * s;
+          float d = length(v.xyz), s = iG.w * 1.35 * (1.0 + 0.004 * d);
+          // (drawn toward the eye by most of its size, but never more than halfway, and smaller by as much, so on
+          // screen it keeps the size it has where it is: pulled in at full size, it grew into a veil over the view)
+          float k = 1.0 - min(s * 0.9, d * 0.5) / max(d, 1e-3);
+          v.xyz *= k;
+          v.xy += position.xy * s * k;
           vQ = position.xy;
           float breathe = 0.85 + 0.15 * sin(uNow * (2.1 + iC.w) + iC.w * 30.0) * sin(uNow * 3.7 + iC.w * 11.0);
-          vCol = iC.rgb * breathe * (1.0 - smoothstep(120.0, 260.0, d));
+          // (and gone as you come up to it: there you're in its light, and a halo would only haze the view)
+          vCol = iC.rgb * breathe * smoothstep(s, s * 3.0, d) * (1.0 - smoothstep(120.0, 260.0, d));
           gl_Position = projectionMatrix * v;
         }`,
       fragmentShader: /* glsl */ `
@@ -179,7 +184,8 @@ export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
         void main() {
           float r2 = dot(vQ, vQ);
           if (r2 > 1.0) discard;
-          float k = exp(-r2 * 5.0) * 0.55 + exp(-r2 * 28.0) * 0.9;
+          // (wide and soft: a warm haze round the light, no hard point at its heart)
+          float k = exp(-r2 * 3.2) * 0.42 + exp(-r2 * 11.0) * 0.3;
           gl_FragColor = vec4(vCol * k * (1.0 - r2), 1.0);
         }`,
     }),
@@ -190,17 +196,18 @@ export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
   // ---- lights that move: the fire's flames (kind 0: tongues, turned to the eye about the upright), and at night sky
   // lanterns let go round the village, rising and drifting off on the wind until they're out of sight (kind 1).
   // One draw; every one worked out here from its seed and the time.
-  const F = 7, LN = 56, LT = F + LN
+  // (seven tongues to each fire: the village's first)
+  const F = 7 * fires.length, LN = 32, LT = F + LN
   const lA = new Float32Array(LT * 4), lB = new Float32Array(LT * 4)
-  for (let i = 0; i < F; i++) {
-    const a = (i / F) * Math.PI * 2 + r(), d = i ? 0.15 + r() * 0.25 : 0
-    lA.set([fireAt.x + Math.cos(a) * d, fireAt.y - 0.05, fireAt.z + Math.sin(a) * d, 0], i * 4)
-    lB.set([r(), 0, i ? 0.8 + r() * 0.4 : 1.5, i ? 0.95 + r() * 0.55 : 2.0], i * 4)
+  for (let j = 0; j < F; j++) {
+    const i = j % 7, at = fires[Math.floor(j / 7)], a = (i / 7) * Math.PI * 2 + r(), d = i ? 0.15 + r() * 0.25 : 0
+    lA.set([at.x + Math.cos(a) * d, at.y - 0.05, at.z + Math.sin(a) * d, 0], j * 4)
+    lB.set([r(), 0, i ? 0.8 + r() * 0.4 : 1.5, i ? 0.95 + r() * 0.55 : 2.0], j * 4)
   }
   for (let i = 0; i < LN; i++) {
     // (from round the fire, and from all over the village)
     let x = 0, z = 0
-    if (i < 14) {
+    if (i < 8) {
       const a = r() * Math.PI * 2, d = 2.5 + r() * 3
       ;(x = fireAt.x + Math.cos(a) * d), (z = fireAt.z + Math.sin(a) * d)
     } else
@@ -282,9 +289,9 @@ export function buildLife(glows: Glow[], fireAt: THREE.Vector3) {
             d *= 0.55 + 0.9 * tn2;
             if (d < 0.01) discard;
             float heat = d * (1.0 - y * 0.7);
-            vec3 col = mix(vec3(1.2, 0.18, 0.02), vec3(3.2, 1.05, 0.2), smoothstep(0.1, 0.5, heat));
-            col = mix(col, vec3(7.0, 4.6, 1.8), smoothstep(0.55, 0.95, heat));
-            gl_FragColor = vec4(col * d * 1.6, 1.0);
+            vec3 col = mix(vec3(1.0, 0.16, 0.02), vec3(2.6, 0.9, 0.18), smoothstep(0.1, 0.5, heat));
+            col = mix(col, vec3(3.6, 2.0, 0.65), smoothstep(0.55, 0.95, heat));
+            gl_FragColor = vec4(col * d * 1.05, 1.0);
           } else {
             // a paper lantern: warm, brightest low where its flame is, darker at its frame; a glow round it
             // (a bag of paper: narrow at its open foot, its shoulders round, its ribs faintly dark; the flame low in it)

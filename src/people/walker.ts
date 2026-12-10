@@ -124,8 +124,9 @@ export class Walker {
   private buffered = 0 // s left on a press of Space
   private rising = false // going up from a jump, Space still held
   private world?: WalkWorld
-  // the third-person camera's pivot (base frame), on its spring, and how far out the arm is
+  // the third-person camera's pivot (base frame), its offset from you on a spring, and how far out the arm is
   private readonly pivot = new THREE.Vector3()
+  private readonly pivotOff = new THREE.Vector3()
   private readonly pivotV = new THREE.Vector3()
   private arm = 3.6
   private pivotSet = false
@@ -576,17 +577,18 @@ export class Walker {
       // the eye rides the hips (the gait's rise and fall, the crouch on landing), a little damped
       pos.copy(this.pos).setY(shownY + EYE + this.suit.bob * 0.7).addScaledVector(_r.set(F.x, 0, F.z).normalize(), 0.1)
     } else {
-      // the pivot over the right shoulder follows on a stiff spring (tighter across than up and down, so the gait's
-      // bounce and the steps are taken out); the arm is a little longer at a run
+      // the pivot over the right shoulder: its offset from you is on a stiff spring (tighter across than up and down),
+      // so a step, a turn of the view or flying's lift are eased, but it moves with you exactly. (Sprung in the world, it
+      // trailed 2v/k behind, metres in a fall, and by a little more or less each frame when frames came unevenly: you
+      // juddered on the screen at speed, and past 5 m it snapped back, again and again, all the way down.)
       const right = _r.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw))
-      _p.copy(this.pos).setY(shownY + 1.62 + 0.45 * this.flyFast).addScaledVector(right, 0.5)
-      // (flying, the pivot's led by your speed: the spring below would otherwise trail 2v/k behind, metres at speed)
-      if (this.flyT > 0.01) (_p.x += (this.vel.x * 2 * this.flyT) / 16), (_p.y += (this.vel.y * 2 * this.flyT) / 9), (_p.z += (this.vel.z * 2 * this.flyT) / 16)
-      if (!this.pivotSet || this.pivot.distanceToSquared(_p) > 25) this.pivot.copy(_p), this.pivotV.set(0, 0, 0), (this.pivotSet = true)
+      _p.set(0, shownY - this.pos.y + 1.62 + 0.45 * this.flyFast, 0).addScaledVector(right, 0.5)
+      if (!this.pivotSet) this.pivotOff.copy(_p), this.pivotV.set(0, 0, 0), (this.pivotSet = true)
       const h = Math.min(dt, 0.05)
-      this.pivot.x = spring(this.pivot.x, _p.x, this.pivotV, 'x', 16, h)
-      this.pivot.y = spring(this.pivot.y, _p.y, this.pivotV, 'y', 9, h)
-      this.pivot.z = spring(this.pivot.z, _p.z, this.pivotV, 'z', 16, h)
+      this.pivotOff.x = spring(this.pivotOff.x, _p.x, this.pivotV, 'x', 16, h)
+      this.pivotOff.y = spring(this.pivotOff.y, _p.y, this.pivotV, 'y', 9, h)
+      this.pivotOff.z = spring(this.pivotOff.z, _p.z, this.pivotV, 'z', 16, h)
+      this.pivot.copy(this.pos).add(this.pivotOff)
       const want = 2.9 + 0.6 * this.kick + 1.3 * this.flyFast
       // pull in to the first thing in the way (marched out from the pivot), and ease back out
       let reach = want
@@ -604,7 +606,11 @@ export class Walker {
             }
           }
       }
-      this.arm = reach < this.arm ? reach : this.arm + (reach - this.arm) * ease(dt, 3)
+      // (in at once only if the camera itself is in something; something just between it and you, quickly but eased,
+      // so flying low past trees and roofs doesn't pop the view in and out)
+      _t.copy(this.pivot).addScaledVector(F, -this.arm)
+      if (reach < this.arm) this.arm = w && this.solid(_t.x, _t.y, _t.z, w) ? reach : this.arm + (reach - this.arm) * ease(dt, 14)
+      else this.arm += (reach - this.arm) * ease(dt, 3)
       pos.copy(this.pivot).addScaledVector(F, -this.arm)
     }
     _t.copy(pos).add(F)

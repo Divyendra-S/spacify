@@ -15,13 +15,13 @@ const lin = (hex: string, k = 1) => new THREE.Color(hex).multiplyScalar(k)
 export const isleUniforms = {
   uSun: baseLight.uSun,
   uNoise: { value: null as THREE.Texture | null },
-  uBounce: { value: lin('#a8b070', 0.28 * K) }, // light up off the sunlit grass
-  uZenith: { value: lin('#4f55b0', 0.5 * K) },
-  uMid: { value: lin('#9a8ae0', 0.72 * K) },
-  uHorizon: { value: lin('#f0a6c6', 0.85 * K) },
-  uHorizonSun: { value: lin('#ffc49c', 1.0 * K) },
+  uBounce: { value: lin('#b8b070', 0.3 * K) }, // light up off the sunlit grass
+  uZenith: { value: lin('#7670cc', 0.6 * K) },
+  uMid: { value: lin('#b09ae2', 0.8 * K) },
+  uHorizon: { value: lin('#f6b0c8', 0.92 * K) },
+  uHorizonSun: { value: lin('#ffcaa0', 1.06 * K) },
   uGlow: { value: lin('#ffcf9a', 1.3 * K) },
-  uBelow: { value: lin('#b596d2', 0.7 * K) },
+  uBelow: { value: lin('#b99ad4', 0.74 * K) },
 }
 
 /** Set the light (the dome's uniforms, which the figure reads too) and bake the noise. */
@@ -29,9 +29,9 @@ export function dusk() {
   const u = airUniforms
   u.uDomeOn.value = 1
   u.uDomeInv.value.makeScale(0, 0, 0) // (the figure's shader: everywhere is "under the dome", lit as the dome lights it)
-  u.uAirK.value = 0.0017
-  u.uSkyCol.value.copy(lin('#a28cf8', 0.48 * K))
-  u.uHaze.value.copy(lin('#d2a2d4', 0.82 * K))
+  u.uAirK.value = 0.0011
+  u.uSkyCol.value.copy(lin('#a894f0', 0.5 * K))
+  u.uHaze.value.copy(lin('#d8aad6', 0.86 * K))
   u.uHazeSun.value.copy(lin('#ffbf96', 0.95 * K))
   u.uSunTint.value.copy(lin('#ffcf9c', 0.95))
   u.uG2.value.copy(lin('#9cc040'))

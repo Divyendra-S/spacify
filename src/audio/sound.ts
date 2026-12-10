@@ -463,7 +463,9 @@ class Sound {
   private radioKey = 0
   private radioNote = 0
   private radioLevel = 0
-  radio(level: number): void {
+  // (`live`: a band playing in the open, not through a set's speaker: the Isles' fire)
+  private radioBox: BiquadFilterNode[] = []
+  radio(level: number, live = false): void {
     if (!this.ctx || this.muted) return
     const ctx = this.ctx, now = ctx.currentTime
     if (!this.radioOut) {
@@ -473,6 +475,8 @@ class Sound {
       const box = new BiquadFilterNode(ctx, { type: 'peaking', frequency: 1100, Q: 1.2, gain: 5 })
       out.connect(hp).connect(lp).connect(box).connect(this.master)
       this.radioOut = out
+      this.radioBox = [hp, lp, box]
+      if (live) (hp.frequency.value = 50), (lp.frequency.value = 7000), (box.gain.value = 0)
     }
     const target = clamp01(level) * 0.5
     if (Math.abs(this.radioLevel - target) > 0.003) this.radioOut.gain.setTargetAtTime((this.radioLevel = target), now, 0.08)
@@ -506,6 +510,153 @@ class Sound {
       this.radioNext += e8
       this.radioStep++
     }
+  }
+
+  // ---- The Isles (isles/): the open air. `isles()` once a frame: the wind, the lake lapping at its shore, the falls,
+  // the fire, the rain; birds by day and crickets, frogs and an owl by night (each scheduled a little ahead, as the
+  // radio's notes are). The rest are one-shots: footsteps on grass, wood or stone, splashes, a fish taking the bait.
+  private isl: { windG: Knob; windF: Knob; lapG: Knob; fallsG: Knob; fireG: Knob; rainG: Knob; crk: GainNode[] } | null = null
+  private birdT = 0
+  private crkT = [0, 0]
+  private owlT = 8
+  private frogT = 0
+  private crackT = 0
+  isles(wind: number, lap: number, falls: number, fire: number, rain: number, night: number, meadow: number, water: number): void {
+    if (!this.ctx) return
+    const ctx = this.ctx, now = ctx.currentTime
+    if (!this.isl) {
+      const loop = (f: BiquadFilterNode, at: number) => {
+        const s = new AudioBufferSourceNode(ctx, { buffer: this.noise, loop: true })
+        s.connect(f)
+        s.start(0, at)
+        return f
+      }
+      const chain = (input: AudioNode, ...fs: BiquadFilterNode[]) => {
+        let n = input
+        for (const f of fs) n = n.connect(f)
+        const g = new GainNode(ctx, { gain: 0 })
+        n.connect(g).connect(this.master)
+        return g
+      }
+      const wf = loop(new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 420, Q: 0.6 }), 0.3)
+      const lf = loop(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 520, Q: 0.8 }), 1.1)
+      const ff = loop(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1100, Q: 0.5 }), 0.9)
+      const fi = loop(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 260, Q: 0.7 }), 1.5)
+      const rf = loop(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 1800, Q: 0.5 }), 0.5)
+      // crickets: a tone chopped by a square wave, gated in chirps (two of them, a little apart in pitch)
+      const crk = [4300, 4750].map((f, i) => {
+        const o = new OscillatorNode(ctx, { type: 'sine', frequency: f }), chop = new GainNode(ctx, { gain: 0.5 })
+        const lfo = new OscillatorNode(ctx, { type: 'square', frequency: 26 + i * 5 }), depth = new GainNode(ctx, { gain: 0.5 })
+        lfo.connect(depth).connect(chop.gain)
+        const gate = new GainNode(ctx, { gain: 0 })
+        o.connect(chop).connect(gate).connect(this.master)
+        o.start()
+        lfo.start()
+        return gate
+      })
+      this.isl = {
+        windG: new Knob(ctx, chain(wf).gain), windF: new Knob(ctx, wf.frequency), lapG: new Knob(ctx, chain(lf).gain),
+        fallsG: new Knob(ctx, chain(ff).gain), fireG: new Knob(ctx, chain(fi).gain),
+        rainG: new Knob(ctx, chain(rf, new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 9000, Q: 0.5 })).gain), crk,
+      }
+    }
+    const k = this.isl, m = this.muted ? 0 : 1, w = clamp01(wind)
+    k.windG.set(m * (0.05 + 0.3 * w * w), 0.6)
+    k.windF.set(300 + 520 * w, 0.6)
+    k.lapG.set(m * 0.55 * clamp01(lap), 0.25)
+    k.fallsG.set(m * 0.35 * clamp01(falls), 0.3)
+    k.fireG.set(m * 0.7 * clamp01(fire), 0.3)
+    k.rainG.set(m * 0.16 * clamp01(rain), 0.8)
+    if (this.muted) return
+    const day = 1 - clamp01(night), mead = clamp01(meadow)
+    // the fire: crackles and pops
+    if (fire > 0.02 && now > this.crackT) {
+      this.crackT = now + 0.04 + Math.random() * 0.25
+      this.burst(now, 0.02 + Math.random() * 0.04, 'highpass', 1500 + Math.random() * 3000, 900, 0.8, (0.4 + Math.random()) * fire, 0.001)
+      if (Math.random() < 0.1) this.tone(now, 0.05, 'triangle', 900 + Math.random() * 600, 300, 0.05 * fire)
+    }
+    // birds, by day, over the meadow and in the trees: a phrase now and then
+    if (now > this.birdT) {
+      this.birdT = now + 1.2 + Math.random() * 4
+      const g = 0.028 * day * mead * (1 - 0.7 * clamp01(rain))
+      if (g > 0.003) {
+        const kind = Math.floor(Math.random() * 3), f0 = 2400 + Math.random() * 2200
+        let t = now + 0.05
+        if (kind === 0)
+          for (let i = 0; i < 3 + Math.floor(Math.random() * 4); i++, t += 0.09 + Math.random() * 0.05) this.tone(t, 0.08, 'sine', f0 * (1 + 0.25 * Math.random()), f0 * 0.7, g, 0.006)
+        else if (kind === 1)
+          for (let i = 0; i < 10; i++, t += 0.035) this.tone(t, 0.03, 'sine', f0 * 1.2, f0 * 1.05, g * 0.7, 0.003)
+        else {
+          this.tone(t, 0.22, 'sine', f0 * 0.6, f0 * 0.9, g, 0.02)
+          this.tone(t + 0.28, 0.3, 'sine', f0 * 0.85, f0 * 0.55, g, 0.02)
+        }
+      }
+    }
+    // crickets, at night, in the grass: chirps of three or four pulses, scheduled ahead
+    const cg = 0.022 * clamp01(night * 1.5 - 0.3) * mead * (1 - clamp01(rain))
+    for (let i = 0; i < 2; i++) {
+      const gate = k.crk[i].gain
+      if (cg < 0.002) {
+        if (this.crkT[i] > 0) gate.cancelScheduledValues(now), gate.setTargetAtTime(0, now, 0.05), (this.crkT[i] = 0)
+        continue
+      }
+      if (this.crkT[i] < now) this.crkT[i] = now + 0.05
+      while (this.crkT[i] < now + 0.4) {
+        const t = this.crkT[i], len = 0.1 + 0.05 * i
+        gate.setValueAtTime(0, t)
+        gate.linearRampToValueAtTime(cg, t + 0.01)
+        gate.setValueAtTime(cg, t + len)
+        gate.linearRampToValueAtTime(0, t + len + 0.015)
+        this.crkT[i] = t + 0.42 + i * 0.13 + Math.random() * 0.12
+      }
+    }
+    // an owl, far off; frogs by the water
+    if (night > 0.6 && now > this.owlT) {
+      this.owlT = now + 14 + Math.random() * 22
+      const g = 0.06 * night
+      this.tone(now, 0.42, 'sine', 400, 370, g, 0.06, 900, 0.1)
+      this.tone(now + 0.62, 0.32, 'sine', 395, 360, g * 0.7, 0.05, 900)
+      this.tone(now + 1.0, 0.6, 'sine', 410, 360, g, 0.06, 900, 0.2)
+    }
+    if (night > 0.5 && water > 0.05 && now > this.frogT) {
+      this.frogT = now + 0.8 + Math.random() * 2.6
+      const g = 0.05 * night * clamp01(water), f = 110 + Math.random() * 60
+      for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) this.tone(now + i * 0.09, 0.07, 'sawtooth', f, f * 0.85, g, 0.005, 600)
+    }
+  }
+
+  /** A footstep on the Isles: 0 grass, 1 wood (a deck, a floor, a boat), 2 stone. */
+  footstep(kind: number, strength: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, s = 0.3 + 0.7 * clamp01(strength), r = 0.9 + Math.random() * 0.2
+    if (kind === 0) {
+      this.burst(t, 0.12, 'bandpass', 3200 * r, 1800, 0.7, 0.32 * s, 0.01)
+      this.burst(t, 0.1, 'lowpass', 300 * r, 120, 0.7, 0.6 * s)
+    } else if (kind === 1) {
+      this.tone(t, 0.12, 'triangle', 150 * r, 110, 0.12 * s, 0.002, 900)
+      this.burst(t, 0.06, 'bandpass', 900 * r, 600, 1.2, 0.8 * s)
+    } else {
+      this.burst(t, 0.06, 'bandpass', 1900 * r, 1200, 1.4, 0.7 * s)
+      this.tone(t, 0.07, 'sine', 120 * r, 80, 0.1 * s)
+    }
+  }
+
+  /** Something into the water: `size` 0..1 (an oar's dip to a fish falling back in). */
+  splash(size: number): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, s = clamp01(size)
+    this.tone(t, 0.12 + 0.1 * s, 'sine', 700 - 300 * s, 180, 0.06 + 0.1 * s, 0.003)
+    this.burst(t, 0.25 + 0.4 * s, 'bandpass', 1400, 500, 0.8, 0.5 + 1.6 * s, 0.004)
+    this.burst(t + 0.03, 0.4 + 0.5 * s, 'highpass', 3000, 2000, 0.5, 0.15 + 0.4 * s, 0.01)
+  }
+
+  /** The float bobbing under: a fish has the bait. */
+  bite(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.09, 'sine', 900, 400, 0.1, 0.002)
+    this.tone(t + 0.12, 0.09, 'sine', 900, 400, 0.08, 0.002)
+    this.burst(t, 0.15, 'bandpass', 1200, 600, 1, 0.4, 0.003)
   }
 
   // ---- One-shot helpers ----

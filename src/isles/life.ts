@@ -1,24 +1,27 @@
 import * as THREE from 'three'
 import { litUniforms } from './look'
-import { MAIN, POND, groundY, rimAt, rng } from './shape'
+import { MAIN, MAPPED, POND, groundY, inIsle, rimAt, rng } from './shape'
+import type { Glow } from './village'
 
 // What's alive on the Isles besides the people (AGENTS.md "The Isles"): fireflies over the grass, butterflies that
 // glow as if they'd kept the day's light, and white birds wheeling far out. Every one is worked out in the vertex
 // shader from a seed and the time: nothing moves on the CPU.
 
-export function buildLife() {
+export function buildLife(glows: Glow[]) {
   const uniforms = { ...litUniforms(), uViewH: { value: 800 } }
   const r = rng(123)
 
   // ---- fireflies: points, drifting and blinking
-  const N = 420, pos = new Float32Array(N * 3), seed = new Float32Array(N * 4)
+  const N = 560, pos = new Float32Array(N * 3), seed = new Float32Array(N * 4)
   for (let i = 0; i < N; i++) {
     let x = 0, z = 0
+    // (most over the village, the rest over the hamlets)
+    const s = i < 400 ? MAIN : MAPPED[1 + (i % (MAPPED.length - 1))]
     for (;;) {
-      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 55
-      x = Math.cos(a) * d
-      z = Math.sin(a) * d
-      if (d < rimAt(MAIN, a) - 3) break
+      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * s.r * 0.9
+      x = s.x + Math.cos(a) * d
+      z = s.z + Math.sin(a) * d
+      if (inIsle(s, x, z, 3)) break
     }
     // (more of them round the pond)
     if (i < 90) (x = POND.x + (r() - 0.5) * 22), (z = POND.z + (r() - 0.5) * 22)
@@ -135,7 +138,56 @@ export function buildLife() {
   )
   flyers.frustumCulled = false
 
+  // ---- halos round every lantern, lit window and the shrine's star: soft, additive, turned to the eye and drawn a
+  // little toward it (so a wall behind doesn't cut them), breathing as a flame does
+  const G4 = new Float32Array(glows.length * 4), C4 = new Float32Array(glows.length * 4)
+  glows.forEach((g, i) => {
+    G4.set([g.p.x, g.p.y, g.p.z, g.size], i * 4)
+    C4.set([g.color.r, g.color.g, g.color.b, r()], i * 4)
+  })
+  const hq = new THREE.PlaneGeometry(2, 2), hg = new THREE.InstancedBufferGeometry()
+  hg.setAttribute('position', hq.getAttribute('position'))
+  hg.setIndex(hq.getIndex())
+  hg.setAttribute('iG', new THREE.InstancedBufferAttribute(G4, 4))
+  hg.setAttribute('iC', new THREE.InstancedBufferAttribute(C4, 4))
+  hg.instanceCount = glows.length
+  const halos = new THREE.Mesh(
+    hg,
+    new THREE.ShaderMaterial({
+      uniforms,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        uniform float uNow;
+        attribute vec4 iG, iC;
+        varying vec2 vQ;
+        varying vec3 vCol;
+        void main() {
+          vec4 v = modelViewMatrix * vec4(iG.xyz, 1.0);
+          float d = length(v.xyz), s = iG.w * (1.0 + 0.004 * d);
+          v.xyz *= max(d - s * 0.9, 0.05) / max(d, 1e-3);
+          v.xy += position.xy * s;
+          vQ = position.xy;
+          float breathe = 0.85 + 0.15 * sin(uNow * (2.1 + iC.w) + iC.w * 30.0) * sin(uNow * 3.7 + iC.w * 11.0);
+          vCol = iC.rgb * breathe * (1.0 - smoothstep(120.0, 260.0, d));
+          gl_Position = projectionMatrix * v;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vQ;
+        varying vec3 vCol;
+        void main() {
+          float r2 = dot(vQ, vQ);
+          if (r2 > 1.0) discard;
+          float k = exp(-r2 * 5.0) * 0.55 + exp(-r2 * 28.0) * 0.9;
+          gl_FragColor = vec4(vCol * k * (1.0 - r2), 1.0);
+        }`,
+    }),
+  )
+  halos.frustumCulled = false
+  halos.renderOrder = 8
+
   const group = new THREE.Group()
-  group.add(flies, flyers)
+  group.add(flies, flyers, halos)
   return { group, uniforms }
 }

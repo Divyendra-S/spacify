@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { LIT_GLSL, SKY_GLSL, litUniforms } from './look'
-import { FAR, MAP, POND, STREAM, farTop, rimAt, rng } from './shape'
+import { NIGHT_GLSL, atNight } from './night'
+import { FAR, MAPPED, MAP, POND, STREAM, rimAt, rng, topOf } from './shape'
 
 // Water on the Isles (AGENTS.md "The Isles"), after water-world by Techartist (MIT, LICENSES/water-world.txt): the
 // pond and the stream out of it are one flat sheet at the water's level, drawn where the ground (the map) is under it.
@@ -14,6 +15,7 @@ import { FAR, MAP, POND, STREAM, farTop, rimAt, rng } from './shape'
 
 export const REFLECT = 4 // the layer the mirror's camera sees
 const RIPS = 6
+const FISH = 9
 
 const _rnd = rng(77)
 // eight waves: (kx, kz, amplitude, angular speed), short and gentle (a pond)
@@ -33,10 +35,12 @@ export function buildWater(map: THREE.Texture) {
     uLevel: { value: W },
     uWaves: { value: WAVES },
     uRip: { value: Array.from({ length: RIPS }, () => new THREE.Vector4(0, 0, -99, 0)) },
+    uFish: { value: Array.from({ length: FISH }, () => new THREE.Vector4(0, 0, 0, 0)) }, // x, z, heading, size
     uStream: { value: new THREE.Vector4(STREAM.x0, STREAM.z0, STREAM.x1, STREAM.z1) },
     uAbsorb: { value: new THREE.Vector3(0.46, 0.12, 0.085) },
-    uScatter: { value: new THREE.Color(0.05, 0.2, 0.24).multiplyScalar(2.6) },
+    uScatter: { value: new THREE.Color(0.06, 0.15, 0.27).multiplyScalar(2.3) },
   }
+  atNight(uniforms.uScatter, '#10224a', 0.6)
   // the sheet: a disc for the pond and a strip down the stream
   const len = Math.hypot(STREAM.x1 - STREAM.x0, STREAM.z1 - STREAM.z0)
   const strip = new THREE.PlaneGeometry(len, 2 * STREAM.half + 2, 1, 1)
@@ -60,10 +64,11 @@ export function buildWater(map: THREE.Texture) {
       fragmentShader: /* glsl */ `
         ${LIT_GLSL}
         ${SKY_GLSL}
+        ${NIGHT_GLSL}
         uniform sampler2D uMap, uRefl;
         uniform mat4 uReflMat;
         uniform float uLevel;
-        uniform vec4 uWaves[8], uRip[${RIPS}], uStream;
+        uniform vec4 uWaves[8], uRip[${RIPS}], uStream, uFish[${FISH}];
         uniform vec3 uAbsorb, uScatter;
         varying vec3 vPos, vW;
         float groundAt(vec2 xz) { return texture2D(uMap, xz / ${(2 * MAP.half).toFixed(1)} + 0.5).r; }
@@ -129,11 +134,34 @@ export function buildWater(map: THREE.Texture) {
           float sun = sunShadow(vPos + vec3(0.0, -d2, 0.0), vec3(0.0, 1.0, 0.0)) * cloudShadow(b + uEye.xz);
           vec3 bedL = bed * (uSunTint * 3.4 * Lw.y * sun * caust * exp(-uAbsorb * pathSun) + uSkyCol * 0.55 * exp(-uAbsorb * d2)) * exp(-uAbsorb * pathView);
           vec3 refr = bedL + uScatter * (1.0 - exp(-0.9 * (pathView + pathSun * 0.5) * vec3(0.7, 1.0, 1.25))) * mix(0.5, 1.0, sun);
+          // koi: each at its own depth, where the refracted ray meets it; a body like an egg, a tail that swishes
+          for (int i = 0; i < ${FISH}; i++) {
+            vec4 f = uFish[i];
+            float fi = float(i), fd = 0.28 + 0.07 * mod(fi, 4.0);
+            if (fd > depth - 0.08) continue;
+            vec2 q = xz + run * fd - f.xy;
+            if (dot(q, q) > f.w * f.w) continue;
+            float c = cos(f.z), s = sin(f.z);
+            vec2 l = vec2(q.x * c + q.y * s, -q.x * s + q.y * c) / f.w;
+            float sw = sin(uNow * 8.0 + fi * 2.3) * 0.12;
+            l.y -= sw * (0.3 - l.x) * (0.3 - l.x);
+            float body = (l.x / 0.5) * (l.x / 0.5) + (l.y / (0.14 + 0.05 * step(0.0, l.x))) * (l.y / (0.14 + 0.05 * step(0.0, l.x)));
+            float tail = step(-0.78, l.x) * step(l.x, -0.42) * step(abs(l.y), (-l.x - 0.4) * 0.75);
+            float fin = step(abs(abs(l.y) - 0.17), 0.06) * step(abs(l.x - 0.12), 0.07);
+            float a = max(max(1.0 - smoothstep(0.75, 1.0, body), tail * 0.85), fin * 0.7);
+            if (a <= 0.0) continue;
+            float pat = nz(l * 0.6 + fi * 0.37);
+            vec3 base = mod(fi, 3.0) < 1.0 ? vec3(1.0, 0.42, 0.1) : mod(fi, 3.0) < 2.0 ? vec3(1.0, 0.72, 0.22) : vec3(0.95, 0.3, 0.16);
+            vec3 fc = mix(base, vec3(0.95, 0.93, 0.9), smoothstep(0.5, 0.56, pat));
+            fc = mix(fc, vec3(0.06, 0.05, 0.05), smoothstep(0.66, 0.7, nz2(l * 0.9 + fi)) * step(1.5, mod(fi, 4.0)));
+            fc *= (uSunTint * 3.4 * Lw.y * mix(0.45, 1.0, sun) * (0.85 + 0.3 * caust) + uSkyCol * 0.6) * exp(-uAbsorb * fd * 2.2);
+            refr = mix(refr, fc, a * 0.92);
+          }
           // the sky, and what stands round the pond (the mirror: alpha where something was drawn)
           vec3 R = reflect(-V, N);
           R.y = abs(R.y) + 0.02;
           R = normalize(R);
-          vec3 refl = skyAt(R);
+          vec3 refl = nightSky(R, skyAt(R));
           vec4 rc = uReflMat * vec4(vPos, 1.0);
           vec2 ruv = rc.xy / rc.w * 0.5 + 0.5 + vec2(slope.x, slope.y) * 0.03 / (1.0 + dist * 0.03);
           vec4 mr = texture2D(uRefl, clamp(ruv, 0.001, 0.999));
@@ -141,12 +169,17 @@ export function buildWater(map: THREE.Texture) {
           vec3 col = mix(refr, refl, F);
           // glints: the sun, and each lantern
           col += uSunTint * 3.4 * pow(max(dot(R, uSun), 0.0), 600.0) * 30.0 * sun;
+          // (each lantern's is drawn out toward the eye into a column of light broken by the waves: off the line
+          // between it and the eye the light falls away fast, along it slowly)
+          vec3 lat = normalize(cross(vec3(0.0, 1.0, 0.0), V) + 1e-5);
           for (int i = 0; i < ${16}; i++) {
             vec4 lp = uLampPos[i];
             if (lp.w <= 0.0) break;
             vec3 L = lp.xyz - vPos;
             float ld = length(L);
-            col += uLampCol[i] * pow(max(dot(R, L / ld), 0.0), 220.0) * 14.0 / (1.0 + ld * ld * 0.01);
+            vec3 dd = R - L / ld;
+            float dl = dot(dd, lat), dv = length(dd - lat * dl);
+            col += uLampCol[i] * (exp(-dl * dl * 1800.0 - dv * dv * 30.0) * 1.6 + pow(max(dot(R, L / ld), 0.0), 400.0) * 6.0) / (1.0 + ld * ld * 0.004);
           }
           // a pale line where it meets the land, the rings' foam, and white water toward the lip
           float foam = (1.0 - smoothstep(0.02, 0.09, depth + (nz(xz * 0.8 + uNow * 0.02) - 0.5) * 0.08)) * 0.7;
@@ -191,10 +224,10 @@ export function buildWater(map: THREE.Texture) {
   const sl = Math.hypot(STREAM.x1 - STREAM.x0, STREAM.z1 - STREAM.z0), fdx = (STREAM.x1 - STREAM.x0) / sl, fdz = (STREAM.z1 - STREAM.z0) / sl
   fall(STREAM.x1, W, STREAM.z1, fdx, fdz, 62, STREAM.half * 2 + 0.2, 2.2)
   const r = rng(5)
-  for (const s of FAR) {
+  for (const s of [...MAPPED.slice(1), ...FAR]) {
     for (let k = 0; k < (s.falls ?? 0); k++) {
       const a = s.seed * 2.3 + k * 2.4 + r(), R = rimAt(s, a) - 0.3, lx = Math.cos(a) * R, lz = Math.sin(a) * R
-      fall(s.x + lx, s.y + farTop(s, lx, lz) - 0.2, s.z + lz, Math.cos(a), Math.sin(a), s.depth * (0.9 + 0.5 * r()), Math.max(2, s.r * 0.09), 2.5)
+      fall(s.x + lx, topOf(s, s.x + lx, s.z + lz) - 0.2, s.z + lz, Math.cos(a), Math.sin(a), s.depth * (0.9 + 0.5 * r()), Math.max(2, s.r * 0.09), 2.5)
     }
   }
   const curtain = new THREE.Mesh(
@@ -360,5 +393,40 @@ export function buildWater(map: THREE.Texture) {
   /** Is (x, z) in the water, and how deep (the ground's height there given)? */
   const depthAt = (ground: number) => W - ground
 
-  return { pond, falls, reflect, ripple, depthAt, level: W }
+  // ---- the koi: each wanders to a place in the lake and on to the next, shies from you, now and then rises
+  const fr = rng(808)
+  const fish = Array.from({ length: FISH }, (_, i) => {
+    const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * POND.r * 0.7
+    return { x: POND.x + Math.cos(a) * d, z: POND.z + Math.sin(a) * d, h: fr() * 6.28, v: 0.4, tx: 0, tz: 0, t: 0, size: 0.75 + fr() * 0.45 + (i === 0 ? 0.35 : 0) }
+  })
+  let riseT = 3
+  const swim = (dt: number, now: number, you: THREE.Vector3) => {
+    for (let i = 0; i < FISH; i++) {
+      const f = fish[i]
+      if ((f.t -= dt) <= 0 || Math.hypot(f.tx - f.x, f.tz - f.z) < 0.6) {
+        const a = fr() * Math.PI * 2, d = Math.sqrt(fr()) * (POND.r - 2.2)
+        f.tx = POND.x + Math.cos(a) * d
+        f.tz = POND.z + Math.sin(a) * d
+        f.t = 4 + fr() * 6
+      }
+      // (away from you, quick, if you're near and in the water or over it)
+      const yd = Math.hypot(f.x - you.x, f.z - you.z), scared = yd < 3.2 && you.y < W + 2.5
+      const want = scared ? Math.atan2(f.z - you.z, f.x - you.x) : Math.atan2(f.tz - f.z, f.tx - f.x)
+      const turn = Math.atan2(Math.sin(want - f.h), Math.cos(want - f.h))
+      f.h += THREE.MathUtils.clamp(turn, -2.2 * dt, 2.2 * dt) * (scared ? 2 : 1)
+      f.v += ((scared ? 1.8 : 0.35 + 0.25 * Math.sin(now * 0.7 + i)) - f.v) * Math.min(1, dt * 2)
+      f.x += Math.cos(f.h) * f.v * dt
+      f.z += Math.sin(f.h) * f.v * dt
+      // (kept off the shallows)
+      const ox = f.x - POND.x, oz = f.z - POND.z, od = Math.hypot(ox, oz), lim = POND.r - 1.6
+      if (od > lim) (f.x = POND.x + (ox / od) * lim), (f.z = POND.z + (oz / od) * lim)
+      uniforms.uFish.value[i].set(f.x, f.z, f.h, f.size)
+    }
+    if ((riseT -= dt) < 0) {
+      const f = fish[Math.floor(fr() * FISH)]
+      ripple(f.x + Math.cos(f.h) * 0.3, f.z + Math.sin(f.h) * 0.3, 0.45, now)
+      riseT = 2.5 + fr() * 5
+    }
+  }
+  return { pond, falls, reflect, ripple, swim, depthAt, level: W }
 }

@@ -63,7 +63,7 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - `src/audio/sound.ts`: every sound, synthesized (no files). `src/ui/map.ts`: the map (M).
 - The Isles (`?isles`, `src/isles/`): `isles.ts` (the entry and its frame), `shape.ts` (the lie of the land, where
   everything stands, the colliders), `look.ts` (the light, the sky's colours, the shared lit GLSL), `land.ts`, `village.ts`,
-  `flora.ts`, `water.ts`, `sky.ts`, `life.ts`.
+  `flora.ts`, `water.ts`, `sky.ts`, `life.ts`, `night.ts` (night: its colours, the moon, stars, galaxy and aurora).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -276,7 +276,8 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 - Moving accelerates and stops on exponential curves; jumping has coyote time, a buffer and a short hop if you let go.
 - Besides the ground and the Cistern's floors, the walker stands on `levels` (a room's floor, furniture, a trampoline:
   a rectangle or disc on the town's tilted plane; `bounce` throws you back up) and stops its head on `ceils`; the third
-  person camera keeps 45 cm under a ceiling, clear of its beams.
+  person camera keeps 45 cm under a ceiling, clear of its beams. `rings` are round walls with doorways (`Ring`: a
+  house's or a tower's, from `y0` to `top`), held against by you and the camera alike.
 - There are five figures (`cast.ts`), all Grab3D's (CC0, AI-assisted; `LICENSES/astronaut-grab3d.txt`,
   `LICENSES/characters-grab3d.txt`), all on the same 24-bone rig, so one gait drives any of them. Only the one you are
   is loaded (whoever you were last: `localStorage` `ll-char`); Tab fetches the next and `dress()`es again (the last
@@ -331,25 +332,52 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 
 ### The Isles (`?isles`, `src/isles/`)
 
-A second place, not part of the story: a village on a floating rock over a sea of cloud, an hour before sunset, to walk
-round as any of the five figures. `main.ts` loads it instead of the world and the game (both are dynamic imports), and
-`isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit, shadows and lamp
-decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s², with a 4.6 m/s
-jump (`WalkWorld.jump`); falling past −70 m puts you back at the start.
+A second place, not part of the story: a village on a floating rock over a sea of cloud, an hour before sunset (N, or
+the button, turns it to a clear night and back), to walk round as any of the five figures, with three hamlets on isles
+of their own joined to it by rope bridges: the Market (east: stalls, a well, the band's tent), the Mill (north-west: a
+windmill whose sails turn, a field of lavender) and the Lookout (south: a lighthouse whose lamp sweeps, with a stair
+inside up to its gallery). Two more are out on their own, to fly to: the Grove (north-east: a great tree in blossom,
+lanterns and a swing in it, standing stones with runes alight, glowing mushrooms) and the Observatory (south-west: a
+domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). `main.ts` loads it instead of the world and the game (both are
+dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
+shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
+with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start.
 
-- The land is one function per isle (`mainTop()`, `farTop()` in `shape.ts`): the walker's `groundY`, the meshes and a
-  baked map (height, paths, flowers, grass: `bakeMap()`) all read it. Change the land there and nowhere else.
+- The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
+  walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map over the village and the hamlets
+  (height, worn ways, flowers, grass: `bakeMap()`, 1440² over 448 m) all read it. Change the land there and nowhere
+  else. Hills are `HILLS` on the main isle and an isle's own `hills`. Level ground (squares, yards, a house's footprint,
+  the mill's and lighthouse's feet) is `FLATS`; what stands where is in `shape.ts` too.
 - Each isle is a grass top and a rock shell hung from its rim (`land.ts`). The shell's first ring is the top's own edge:
-  anywhere else, you see through the gap into the hollow isle.
+  anywhere else, you see through the gap into the hollow isle. Mapped isles' tops are fine grids that read the map.
 - Everything built is merged by `Kit` into one mesh per material, each part's look picked per vertex (`S` in `land.ts`,
-  drawn in the shader with no textures): the near isles, the far ones, the village, its cloth (banners and bunting sway).
-- Grass, flowers and leaves (`flora.ts`) work as the dome's do: tiles of blades that repeat round the eye, in chunks.
+  drawn in the shader with no textures): the near isles, the far ones, the village and hamlets, their cloth (banners,
+  bunting and awnings sway), and the mill's sails, the boat and the armillary sphere's three rings (their own meshes,
+  moved in the frame).
+- Every house can be walked into: its wall has a doorway (its door stands open) and an inside face, and its room is in
+  the village's mesh, furnished from its seed (`furnish()`: a hearth, a bed, a table, books, a painting, a lamp). An
+  inside surface is its type plus `IN` and is lit by the room's lamps and a little of the day, not the sun. The walls
+  are the walker's `rings`, the ceiling its `ceils`. In the lighthouse you see in first person (a 2 m tower leaves the
+  camera's arm no room); its stair is 60 `levels` round a column, up through a hatch to the gallery.
+- Grass, flowers and leaves (`flora.ts`) work as the dome's do: tiles of blades that repeat round the eye, in chunks,
+  thinned and widened with distance, in clumps, under one gust field, lit through when the sun is behind them.
 - The water (`water.ts`) is after water-world (MIT, `LICENSES/water-world.txt`): sum-of-sines slopes, rings where you
-  wade, the bed seen by refraction against the map, absorption and scatter, and a mirror rendered at 0.35 of the screen
-  (layer `REFLECT`) only within 220 m of the pond. Falls are curtains with drop streaks; one draw for them all.
-- The sky, the cloud sea and the puffs (`sky.ts`) are painted per pixel; puffs fade where the sea cuts them.
-- At 1920×1140 (ratio 1): 40–55 draws, 2.1–2.4M triangles, 31 programs, no frame over 17 ms, and about 9 ms uncapped for
-  the main pass and post.
+  wade, the bed seen by refraction against the map, absorption and scatter, lanterns' glints stretched down the water,
+  and a mirror rendered at 0.35 of the screen (layer `REFLECT`) only within 220 m of the pond. Falls are curtains with
+  drop streaks; one draw for them all. The pond is a lake now (12 m, with a jetty): nine koi swim in it, drawn in the
+  water's own shader from a uniform array (`uFish`, moved by `swim()`; they flee you, and rise to make rings). E by the
+  boat gets you in (W/S row, A/D turn, E ashore): it carries you, and stands you on a level that moves with it.
+- The sky, the cloud sea and the puffs (`sky.ts`) are painted per pixel; puffs fade where the sea cuts them. The banks of
+  cumulus on the horizon are a height field of billows baked at load (`bakeBanks()`, two rows, near and far) and lit
+  in the sky's shader. Lanterns and lit windows get a soft halo each (`life.ts`, one instanced draw).
+- Night (`night.ts`) changes uniforms only: `atNight()` registers a uniform's night colour, and `setNight(k)` blends
+  them all over 3 s, turns the shared `SUN` toward the moon (so everything lit by the sun is moonlit, and its shadows
+  follow: `Shadows.aim()` re-aims the cascades), and the sky shows `nightSky()`: a galaxy baked into a cube at load
+  (`bakeGalaxy()`: its band, dust lanes and nebulae), hashed stars that twinkle, a falling star now and then, the moon
+  with its maria and halo, and an aurora in the north (curtains raymarched in 14 slices). The ringed planet hangs in
+  the sky by day too. The sky's reflection in the water is the same function.
+- At 1280×760 (ratio 1), day or night, outside or in a room: 50–62 draws, 3.3–4.9M triangles, 33 programs, no frame
+  over 17 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
 
 ### Per-frame code
 

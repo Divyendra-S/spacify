@@ -18,7 +18,7 @@ ninja, a knight, a cyborg) and you have magic: you fly, cast bolts, lift things 
 slow time (see "Powers"). Sixteen townsfolk live under the dome, and five of them have jobs for you, with a
 festival when they're all done (see "Townsfolk and jobs").
 `npm run dev` serves it on http://localhost:5174 (`?town` starts on foot just inside the dome's west gate, as C on the
-title does); `npm run check` type-checks.
+title does; `?isles` opens the Isles instead, a walk of its own: see "The Isles"); `npm run check` type-checks.
 
 ## Performance comes first
 
@@ -61,6 +61,9 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - The dome (`src/city/`): `relief.ts` (the lie of the land), `dome.ts` (its sky, glass, wall and gates), `air.ts` (its
   light and haze), `garden.ts` (what grows where), `grass.ts` (the grass and flowers), `trees.ts`, `pond.ts`.
 - `src/audio/sound.ts`: every sound, synthesized (no files). `src/ui/map.ts`: the map (M).
+- The Isles (`?isles`, `src/isles/`): `isles.ts` (the entry and its frame), `shape.ts` (the lie of the land, where
+  everything stands, the colliders), `look.ts` (the light, the sky's colours, the shared lit GLSL), `land.ts`, `village.ts`,
+  `flora.ts`, `water.ts`, `sky.ts`, `life.ts`.
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -325,6 +328,28 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   What's done and the bests are in `localStorage` (`ll-jobs`); the credits they pay go into the save.
 - The rings, the wisps and targets' hearts, and the diamonds are three instanced `MeshBasicMaterial` draws (no new
   programs), made at load and shown only while in use; sparkle is the fireworks' `Sparks`.
+
+### The Isles (`?isles`, `src/isles/`)
+
+A second place, not part of the story: a village on a floating rock over a sea of cloud, an hour before sunset, to walk
+round as any of the five figures. `main.ts` loads it instead of the world and the game (both are dynamic imports), and
+`isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit, shadows and lamp
+decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s², with a 4.6 m/s
+jump (`WalkWorld.jump`); falling past −70 m puts you back at the start.
+
+- The land is one function per isle (`mainTop()`, `farTop()` in `shape.ts`): the walker's `groundY`, the meshes and a
+  baked map (height, paths, flowers, grass: `bakeMap()`) all read it. Change the land there and nowhere else.
+- Each isle is a grass top and a rock shell hung from its rim (`land.ts`). The shell's first ring is the top's own edge:
+  anywhere else, you see through the gap into the hollow isle.
+- Everything built is merged by `Kit` into one mesh per material, each part's look picked per vertex (`S` in `land.ts`,
+  drawn in the shader with no textures): the near isles, the far ones, the village, its cloth (banners and bunting sway).
+- Grass, flowers and leaves (`flora.ts`) work as the dome's do: tiles of blades that repeat round the eye, in chunks.
+- The water (`water.ts`) is after water-world (MIT, `LICENSES/water-world.txt`): sum-of-sines slopes, rings where you
+  wade, the bed seen by refraction against the map, absorption and scatter, and a mirror rendered at 0.35 of the screen
+  (layer `REFLECT`) only within 220 m of the pond. Falls are curtains with drop streaks; one draw for them all.
+- The sky, the cloud sea and the puffs (`sky.ts`) are painted per pixel; puffs fade where the sea cuts them.
+- At 1920×1140 (ratio 1): 40–55 draws, 2.1–2.4M triangles, 31 programs, no frame over 17 ms, and about 9 ms uncapped for
+  the main pass and post.
 
 ### Per-frame code
 

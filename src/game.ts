@@ -16,6 +16,7 @@ import { loadSuitModel } from './people/suit'
 import type { MagicFrame } from './fx/magic'
 import type { HomeAction } from './city/homes'
 import type { Target } from './city/play'
+import type { Person } from './city/folk'
 import { Hud, duration, km, mps } from './ui/hud'
 import { Perf } from './perf'
 import { SAVE_VERSION, load, save, type SaveData } from './save/save'
@@ -91,7 +92,7 @@ export function startGame(w: World) {
   const walkWorld: WalkWorld = { g: VESK.gravity, groundY, cistern, extra: [], boxes: w.townBoxes, more: w.townDiscs, rocks: w.boulders, pressurised: false, ring: { x: w.townPos.x, z: w.townPos.z, r: DOME.r, w: 0.75, gaps: GATES.map(g => g.a), gap: GATE.half - 0.35, top: w.townPos.y + DOME.wall + 4 } }
   // the old town's houses, the things in it to throw about, its fireworks (city/homes.ts, city/play.ts, fx/fireworks.ts):
   // they work in the town's frame
-  const { homes, play, fireworks, magic } = w
+  const { homes, play, fireworks, magic, folk, jobs } = w
   // everything drawn that's outside a house's rooms (for the culling at the end of the frame): all but the room, the
   // doors, the loose things and you
   const outside: THREE.Object3D[] = [], hidden: THREE.Object3D[] = [], doorway = new THREE.Frustum()
@@ -114,6 +115,7 @@ export function startGame(w: World) {
   const _tv = new THREE.Vector3() // your velocity
   const _tl = new THREE.Vector3() // where you look
   const _tw = new THREE.Vector3() // which way you face
+  const _tc = new THREE.Vector3() // the camera
   const _th = new THREE.Vector3() // where what you carry is held
   const _tr = new THREE.Vector3()
   let throwNow = false
@@ -126,7 +128,12 @@ export function startGame(w: World) {
   let dose = 0
   const seen = new Set<string>()
   let saved: SaveData | undefined
-  load().then(d => (saved = d))
+  load().then(d => {
+    saved = d
+    // (starting in the city keeps the credits you'd earned: the town's jobs pay into them)
+    if (d?.credits && townStarted) credits = Math.max(credits, d.credits)
+  })
+  let townStarted = false
   const route = tour(S)
   let wp = 0
   let peel = -1 // wingmen: seconds since they broke away (-1: still in formation)
@@ -246,6 +253,8 @@ export function startGame(w: World) {
   // facing up the avenue, the ship parked on the landing field outside. Doesn't save until you do something.
   const townStart = () => {
     leaveTour()
+    townStarted = true
+    if (saved?.credits) credits = Math.max(credits, saved.credits)
     peel = 99
     // late morning at the town (the sun 48° up and climbing): at dawn every street is in the shade of its buildings
     let t = clock.t, prev = 1, best = t, bestE = -2
@@ -469,6 +478,21 @@ export function startGame(w: World) {
     sound.cheer()
     fireworks.salute(x, w.town.ground(x, z) + 0.5, z)
     hud.say('', 'GOAL! (The ball comes back to the spot. The cart in the square has more fireworks.)', 5)
+    jobs.goal()
+  }
+  // the townsfolk talk (a line over the speaker's head: the HUD, below), and their jobs pay
+  let bubbleBy: Person | null = null
+  let bubbleT = 0
+  folk.you = CAST[w.who].id
+  folk.onSay = (p, line) => {
+    bubbleBy = p
+    bubbleT = 2.2 + line.length * 0.05
+    hud.html('bubble', `<b>${p.name}</b>${line}`)
+  }
+  jobs.onSay = (who, text, s) => hud.say(who, text, s)
+  jobs.onPay = (n, why) => {
+    pay(n, why)
+    autosave('job')
   }
   fireworks.onLaunch = p => sound.whoosh(ear(p, 40))
   fireworks.onBurst = (p, size, crackle) => sound.boom(p.distanceTo(_te) / 343, ear(p, 70) * (0.6 + 0.4 * size), crackle)
@@ -507,7 +531,8 @@ export function startGame(w: World) {
 
   // what E does in the old town: put down what you carry; work a house's door, lights, radio or stove, or sleep in its
   // bed; pick something up; set off the fireworks
-  const townAct = { kind: 'drop' as 'drop' | 'grab' | 'home' | 'fireworks', label: '' }
+  const townAct = { kind: 'drop' as 'drop' | 'grab' | 'home' | 'fireworks' | 'talk', label: '' }
+  let talkTo: Person | null = null
   let homeAct: HomeAction | null = null
   let grabT: Target | null = null
   const townAction = () => {
@@ -517,6 +542,8 @@ export function startGame(w: World) {
     _tw.set(-Math.sin(walker.camYaw), 0, -Math.cos(walker.camYaw)).applyQuaternion(townQInv)
     camera.getWorldDirection(_tl).applyQuaternion(baseQuatWorld(_q).invert()).applyQuaternion(townQInv)
     _te.copy(_tf).y += 1.6
+    talkTo = walker.flying || homes.inside ? null : folk.nearest(_tf, _tw)
+    if (talkTo) return (townAct.kind = 'talk'), (townAct.label = `talk to ${talkTo.name}`), townAct
     homeAct = homes.action(_tf, _tw.x, _tw.z)
     grabT = play.aim(_tf, _te, _tl)
     if (homeAct && (!grabT || homeAct.d < grabT.d * 0.7)) return (townAct.kind = 'home'), (townAct.label = homeAct.label), townAct
@@ -529,6 +556,7 @@ export function startGame(w: World) {
     const k = townAct.kind
     if (k === 'drop') play.drop(), sound.thud(2, true)
     else if (k === 'grab' && grabT) play.grab(grabT), sound.thud(1.5, true)
+    else if (k === 'talk' && talkTo) jobs.talk(talkTo) || folk.chat(talkTo)
     else if (k === 'fireworks' && fireworks.showing <= 0) {
       fireworks.show(play.launcher.x, play.launcher.y + 0.4, play.launcher.z)
       hud.say('', 'Fuse lit. Stand back and look up.', 4)
@@ -691,6 +719,11 @@ export function startGame(w: World) {
       const held = !!play.held
       if (play.throw(_tl, _tv, _tf)) held ? sound.thud(3, true) : sound.kick(8)
     }
+    // the townsfolk (they see you, and the camera's view decides who's posed) and the job under way
+    toTown(camB, _tc)
+    _tl.copy(lookB).applyQuaternion(townQInv)
+    folk.update(dt, _tf, _tv, walker.flying, _tc, _tl)
+    jobs.update(dt, _tf, play.held ?? play.lifted)
     // the radio, if one's on: loud in its room, muffled through the walls
     const rp = homes.radioPos(_tr)
     sound.radio(rp ? domeIn * (homes.inside ? 1 : 0.2 + 0.4 * homes.doorOpen(homes.active)) * 3 / (3 + rp.distanceTo(_te)) : 0)
@@ -735,7 +768,7 @@ export function startGame(w: World) {
     if (byTown(p, 330)) {
       toTown(p, _pl)
       if (underGlass(_pl) !== domeWasIn) return true // (the dome's glass, from whichever side you're on)
-      if (play.hitAt(_pl, 0.12)) return true
+      if (play.hitAt(_pl, 0.12) || jobs.solid(_pl) || folk.hit(_pl)) return true
     }
     return false
   }
@@ -750,12 +783,19 @@ export function startGame(w: World) {
     const d = p.distanceTo(walker.pos)
     sound.pop(Math.min(1, 12 / (6 + d)))
     magic.shake = Math.max(magic.shake, 0.06 / (1 + d * 0.15))
-    if (byTown(p, 330)) play.blast(toTown(p, _pl), 5.5, 15)
+    if (byTown(p, 330)) {
+      play.blast(toTown(p, _pl), 5.5, 15)
+      folk.blast(_pl, 6, 15)
+      jobs.hit(_pl)
+    }
   }
   const doSlam = (power: number) => {
     magic.slam(walker.pos, power)
     sound.slam(8 + power * 24)
-    if (byTown(walker.pos, 300)) play.blast(toTown(walker.pos, _pl), 8 + 6 * power, 14 + 12 * power)
+    if (byTown(walker.pos, 300)) {
+      play.blast(toTown(walker.pos, _pl), 8 + 6 * power, 14 + 12 * power)
+      folk.blast(_pl, 9 + 6 * power, 14 + 12 * power)
+    }
   }
   walker.onSlam = v => doSlam(Math.min(1, v / 24))
   const cast = () => {
@@ -820,6 +860,7 @@ export function startGame(w: World) {
       for (const t of [u.uMap.value, u.uMR.value, u.uNormalMap.value] as (THREE.Texture | null)[]) if (t) renderer.initTexture(t)
       who = i
       remember(i)
+      folk.you = c.id
       magic.colours(c.aura, c.aura2)
       if (where === 'foot') magic.blinked(walker.pos, walker.pos)
       sound.summon()
@@ -906,8 +947,14 @@ export function startGame(w: World) {
   const slowHud = (warp: number) => {
     showPause()
     drawMap()
+    townMark = false
     if (where === 'tour') hud.html('objective', '')
-    else {
+    else if (where === 'foot' && realm === 'home' && byTown(walker.pos, DOME.r + 15)) {
+      // in the old town: its jobs (city/jobs.ts)
+      const text = jobs.objective()
+      markOn = townMark = jobs.marked
+      hud.html('objective', `<b>${jobs.active ? 'JOB' : 'VESK STATION'}</b>${text}<span>${credits.toLocaleString()} cr</span>`)
+    } else {
       const [text, on] = objective()
       markOn = on
       hud.html('objective', `<b>${step === 'free' ? 'FREE ROAM' : 'OBJECTIVE'}</b>${text}<span>${credits.toLocaleString()} cr</span>`)
@@ -1140,6 +1187,8 @@ export function startGame(w: World) {
   let last = 0
   let lastP = 101
   let markOn = false
+  let townMark = false // the marker is a town job's (city/jobs.ts)
+  const _bub = new THREE.Vector3()
   let sunSeen = 0
   let exposure = 1
   let shaded = false
@@ -1513,13 +1562,23 @@ export function startGame(w: World) {
     hud.update(dtReal)
     if (where !== 'tour' && markOn) {
       // the objective's marker on your visor
+      if (townMark) fromTown(jobs.target, target), (targetWorld = false)
       ;(targetWorld ? _a.copy(target) : baseToWorld(target, _a)).sub(camWorld)
       const dist = _a.length()
       _a.project(camera)
       const on = _a.z < 1 && Math.abs(_a.x) < 1.05 && Math.abs(_a.y) < 1.05 && dist > 3
-      const name = realm === 'cinder' ? 'THE FAR MOUTH' : { land: 'CISTERN PAD', wren: 'WREN', kestrel: 'KESTREL', ice: 'ICE', survey: `GATE ${gateNext + 1}`, town: 'VESK STATION', glint: 'THE GAP', cinder: 'THE GLINT', free: '' }[step]
+      const name = townMark ? jobs.markName : realm === 'cinder' ? 'THE FAR MOUTH' : { land: 'CISTERN PAD', wren: 'WREN', kestrel: 'KESTREL', ice: 'ICE', survey: `GATE ${gateNext + 1}`, town: 'VESK STATION', glint: 'THE GAP', cinder: 'THE GLINT', free: '' }[step]
       hud.marker(on, ((_a.x + 1) / 2) * innerWidth, ((1 - _a.y) / 2) * innerHeight, `${name} · ${dist < 1000 ? Math.round(dist) + ' m' : km(dist)}`)
     } else hud.marker(false)
+    // what someone in town just said, over their head
+    bubbleT -= dtReal
+    if (bubbleT > 0 && bubbleBy && where === 'foot') {
+      fromTown(bubbleBy.head(_bub).setY(_bub.y + 0.25), _bub)
+      baseToWorld(_bub, _a).sub(camWorld)
+      const dist = _a.length()
+      _a.project(camera)
+      hud.bubble(_a.z < 1 && dist < 45 && Math.abs(_a.x) < 1 && Math.abs(_a.y) < 1, ((_a.x + 1) / 2) * innerWidth, ((1 - _a.y) / 2) * innerHeight)
+    } else hud.bubble(false)
     fpsN++
     fpsT += dtReal
     if (fpsT > 0.5) {

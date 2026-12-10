@@ -57,6 +57,26 @@ export class Hud {
     if (this.left <= 0) this.next()
   }
 
+  // Someone's line over their head (the townsfolk: city/folk.ts): the bubble's tail at (x, y) in CSS pixels, or hidden.
+  // Its text is set with html('bubble', …).
+  private bubbleEl = $('bubble')
+  private bubbleOn = false
+  private bx = -1
+  private by = -1
+  bubble(on: boolean, x = 0, y = 0) {
+    if (on !== this.bubbleOn) {
+      this.bubbleOn = on
+      this.bubbleEl.style.display = on ? 'block' : 'none'
+    }
+    if (!on) return
+    const rx = Math.round(x), ry = Math.round(y)
+    if (rx !== this.bx || ry !== this.by) {
+      this.bx = rx
+      this.by = ry
+      this.bubbleEl.style.transform = `translate(${rx}px, ${ry}px) translate(-50%, calc(-100% - 8px))`
+    }
+  }
+
   // The target marker, at screen position (x, y) in CSS pixels, or hidden.
   marker(on: boolean, x = 0, y = 0, label = '') {
     if (on !== this.markerOn) {

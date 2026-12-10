@@ -89,7 +89,7 @@ const KINDS: Kind[] = [
 ]
 export const KIND = Object.fromEntries(KINDS.map((k, i) => [k.name, i])) as Record<string, number>
 
-class Body {
+export class Body {
   slot = 0
   house = -1
   readonly p = new THREE.Vector3()
@@ -137,6 +137,18 @@ export class Play {
   onHit: (speed: number) => void = () => {}
   onGoal: (x: number, z: number) => void = () => {}
   private readonly target: Target = { label: '', body: -1, d: 0 }
+  /** every loose thing (jobs.ts reads them) */
+  get bodies(): readonly Body[] {
+    return this.all
+  }
+  /** the pitch's football */
+  get ball() {
+    return this.football
+  }
+  /** what kind of thing it is: 'crate', 'barrel', 'ball', 'chair'… */
+  kindOf(b: Body) {
+    return KINDS[b.kind].name
+  }
 
   constructor(
     town: THREE.Object3D,

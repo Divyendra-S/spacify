@@ -86,7 +86,7 @@ const SUIT_VERT = /* glsl */ `
 
 const SUIT_FRAG = /* glsl */ `
   uniform vec3 uSun, uUp, uAmb, uDust, uAura;
-  uniform float uSunI, uSunVis, uFill, uVisor, uWhite;
+  uniform float uSunI, uSunVis, uFill, uVisor, uWhite, uHue;
   uniform sampler2D uMap, uMR, uNormalMap;
   varying vec3 vPos, vN, vRest;
   varying vec2 vUv;
@@ -120,6 +120,18 @@ const SUIT_FRAG = /* glsl */ `
     float dist = length(vPos);
     vec3 V = dist > 1e-5 ? -vPos / dist : vec3(0.0, 0.0, 1.0);
     vec3 alb = texture(uMap, vUv).rgb;
+    if (uHue != 0.0) {
+      // the townsfolk's own colours (city/folk.ts): the hue turned round the grey axis where the colour's strong and
+      // far from skin's (so faces and hands stay faces and hands; greys, blacks and whites don't move)
+      vec3 k = vec3(0.57735), g = k * dot(k, alb), c = alb - g;
+      float cl = length(c);
+      if (cl > 1e-4) {
+        float skin = dot(c / cl, vec3(0.7071, -0.0, -0.7071));
+        float amt = smoothstep(0.03, 0.12, cl) * (1.0 - smoothstep(0.88, 0.97, skin));
+        float a = uHue * amt;
+        alb = max(g + c * cos(a) + cross(k, c) * sin(a), 0.0);
+      }
+    }
     vec2 mr = texture(uMR, vUv).gb;
     float rough = clamp(mr.x, 0.045, 1.0), metal = clamp(mr.y, 0.0, 1.0);
     // the visor (gold, metal) is near a mirror: the model's maps have it at 0.33 (its smudges stay rougher)
@@ -209,6 +221,7 @@ export function suitMaterial() {
       uDust: { value: new THREE.Color(0.32, 0.3, 0.27) },
       uVisor: { value: 1 },
       uWhite: { value: 0.66 },
+      uHue: { value: 0 }, // (the townsfolk's colours: city/folk.ts)
       uAura: { value: new THREE.Color(0, 0, 0) },
       uMap: { value: null },
       uMR: { value: null },

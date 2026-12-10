@@ -19,6 +19,8 @@ import { buildTown } from './city/town'
 import { Homes } from './city/homes'
 import { Play } from './city/play'
 import { Fireworks } from './fx/fireworks'
+import { Folk, loadFolk } from './city/folk'
+import { Jobs } from './city/jobs'
 import { gardenMap, meadowMap, reliefMap } from './city/garden'
 import { buildMeadow } from './city/grass'
 import { DOME, GATE, GATES, airUniforms } from './city/air'
@@ -38,6 +40,7 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   // (your figure's model is the one file loaded: start it now, while the rest is built; whoever you were last)
   const who = castIndex()
   const suitModel = loadSuitModel(CAST[who].url).catch(e => (console.error('the figure model failed to load:', e), null))
+  const folkModels = loadFolk() // (the townsfolk's: city/folk.ts)
   updateSystem(clock.t)
   const S = SUN_DIR
 
@@ -137,6 +140,10 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   const homes = new Homes(town.garden.houses.map(h => h.info), town.group, town.litWin, toBase, townUp, (s, i) => play.spawn(s, i), i => play.clearHouse(i), town.boxes)
   play = new Play(town.group, homes.material, town.ground, town.boxes, town.discs, homes, toBase, townUp, town.garden, { x0: pitch[0], z0: pitch[1], x1: pitch[2], z1: pitch[3] })
   const fireworks = new Fireworks(town.group, cistern.lamps)
+  // the townsfolk, and the jobs some of them have for you
+  const jobs = new Jobs(town.group, town.ground, play, fireworks, pitch, town.garden.houses)
+  const folk = new Folk(town.group, await folkModels, jobs.givers.map(g => g.spec), town.ground, town.boxes, town.discs, town.lines)
+  jobs.attach(folk)
   // your magic's light (fx/magic.ts), in the base's frame like you
   const magic = new Magic(baseGroup, cistern.lamps)
   magic.colours(CAST[who].aura, CAST[who].aura2)
@@ -196,7 +203,7 @@ export async function buildWorld(say: (s: string) => Promise<void>) {
   for (const sh of ships) castAsOne(sh.group)
   shadows.warm(renderer)
 
-  return { shadows, scatter, boulders, glint, cinder, farSky, homeSky: sky.texture, planet, terrain, rocks, sky: { group: skyGroup, stars, sun }, lights: { sunLight, shine, fill, ambient }, veskGroup, baseGroup, site, cistern, props, town, townBoxes, townDiscs, townPads, townPos, townQuat, townUp, homes, play, fireworks, magic, who, meadow, walker, ships, plume, motes, detail }
+  return { shadows, scatter, boulders, glint, cinder, farSky, homeSky: sky.texture, planet, terrain, rocks, sky: { group: skyGroup, stars, sun }, lights: { sunLight, shine, fill, ambient }, veskGroup, baseGroup, site, cistern, props, town, townBoxes, townDiscs, townPads, townPos, townQuat, townUp, homes, play, fireworks, magic, who, folk, jobs, meadow, walker, ships, plume, motes, detail }
 }
 
 export type World = Awaited<ReturnType<typeof buildWorld>>

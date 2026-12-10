@@ -15,7 +15,8 @@ under a glass dome with air in it: a painted sky, haze, a meadow rolling up into
 flowers (see "The dome"). Every house there can be gone into, and there are things to throw about, a football pitch,
 trampolines and fireworks (see "The houses"). On foot you're one of five figures (Tab: the astronaut, a wizard, a
 ninja, a knight, a cyborg) and you have magic: you fly, cast bolts, lift things from afar, blink, slam the ground and
-slow time (see "Powers").
+slow time (see "Powers"). Sixteen townsfolk live under the dome, and five of them have jobs for you, with a
+festival when they're all done (see "Townsfolk and jobs").
 `npm run dev` serves it on http://localhost:5174 (`?town` starts on foot just inside the dome's west gate, as C on the
 title does); `npm run check` type-checks.
 
@@ -30,7 +31,8 @@ lamps. On foot on Vesk in daylight the counts include the sun's shadow pass and 
 draws and 3.4–4.7M triangles, up to 185 draws and 5.4M with the Cistern and the town in view, and no frame over 17 ms
 (the rocks are about 0.4M, nearly all of it collapsed to nothing in the vertex shader). The figure is one draw of 300k
 triangles, and one more in the shadow pass: 0.2–0.7 ms a frame. Flying over the town at 25–45 m: 145–170 draws and
-2.7–2.9M triangles; casting adds about 0.3 ms of JavaScript a frame. In a house's room at ratio 1.5: 100–135 draws, no
+2.7–2.9M triangles; casting adds about 0.3 ms of JavaScript a frame. The townsfolk cost about 0.07 ms of JavaScript a
+frame and, at ratio 1.5, 0.5–1 ms of GPU with the whole crowd in view (the festival in the square). In a house's room at ratio 1.5: 100–135 draws, no
 dropped frames, and uncapped 6–7 ms with its door shut, 12–15 ms with it open (the outside through the doorway). There
 are 65 shader programs, and none compile after load. Check new work against those numbers.
 
@@ -44,6 +46,9 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - `src/base/`: the Cistern, with its layout, meshes, colliders, doors and lift.
 - `src/people/`: the figure (`cast.ts`: the five models and their magic's colours; `suit.ts`: its shader, the gait and
   the retargeting) and walking (`walker.ts`: moving, jumping, flying, the first- and third-person cameras).
+- The townsfolk and their jobs: `src/city/folk.ts` (the people, how they walk and what they say), `src/city/jobs.ts`
+  (the jobs, their rings, wisps and targets, and the diamonds over heads), and the town's part of `game.ts` (E to talk,
+  the objective line, the speech bubble).
 - Your powers: `src/fx/magic.ts` (their light: sparks, bolts, the beam, the shockwave), the walker (flight, blink,
   slam), `play.ts` (blasts, telekinesis) and the powers section of `game.ts` (keys, aiming, what a bolt hits).
 - `src/flight.ts`: the tour, the pilot (flight, hover, landing, autopilot, boost) and the camera director.
@@ -251,7 +256,7 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 
 - The suit is a model: `src/people/astronaut.glb`, Grab3D's "Astronaut in Spacesuit" (CC0, AI-assisted; see
   `LICENSES/astronaut-grab3d.txt`). One skinned mesh of 300k triangles on a 24-bone humanoid rig, with 2K colour,
-  roughness/metal and normal maps; 14 MB, the one file the game loads. `buildWorld()` starts loading it first and
+  roughness/metal and normal maps; 14 MB (the townsfolk's light copies are another 9 MB). `buildWorld()` starts loading it first and
   `dress()`es the walker with it. Its own walk and run clips aren't used. If it fails to load, you walk unseen.
 - It's drawn with our own shader (`suit.ts`): GGX on its maps, lit as the base or the dome would light it, dust on the
   boots, the gold visor sharpened to near a mirror (the maps have it rough). Outside, its white is held just under
@@ -294,6 +299,32 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   orbs (one instanced draw), the beam and the ring (a draw each, shown only when in use), and three light decals
   (zone 1, so they count under the dome and out). Two programs more than without. The figure's edges glow in your
   magic's colour (`uAura` in `suit.ts`) while you fly, cast or slow time.
+
+### Townsfolk and jobs (`src/city/folk.ts`, `jobs.ts`)
+
+- Sixteen people under the dome, each one of the five figures in a light copy of its model (`src/people/folk/`: 20k
+  triangles against 300k, 1K maps against 2K; 1.6–2 MB each, all five loaded at start). Made from the figures with
+  meshoptimizer's `simplifyWithAttributes` (in `node_modules`), the clips dropped and the maps scaled down; see
+  `LICENSES/characters-grab3d.txt`. Each person is a `Suit` of their own (its own skeleton, the same gait as yours, a
+  material of their own on the same program); the clones of one figure share its geometry and maps. `uHue` in
+  `suit.ts` turns a figure's colours (not skin's, gold's or greys'), so two of the same figure look like two people.
+- Unlike you they're frustum-culled (a sphere round the figure at rest). Drawn within 170 m of the eye; posed only in
+  view, every frame within 45 m, at 30 Hz to 90 m and 15 Hz past it. `warm()` in `main.ts` draws them all once at load
+  so their meshes and maps are on the GPU before you see them.
+- Six keep to a spot (the jobs' givers: `Jobs.givers`); ten walk the lanes between the crossings, keeping to the
+  right, and stop now and then. They face you when you're near, step aside if you walk into them, run from a blast
+  and are thrown by a close one (bolts stop on them: `folk.hit` in `solidAt()`), wave, and talk: a line over the
+  speaker's head (`#bubble`). Colliders are the town's boxes and discs, bucketed in 8 m cells.
+- E talks (`folk.nearest`): to a giver, it starts their job (one job at a time; starting another drops the last); to
+  anyone else, small talk. Under the dome the objective line and the marker are the town's (`jobs.objective()`,
+  `jobs.target`): the job under way, or the nearest giver with a gold diamond over their head.
+- The jobs: Pip's loop (12 rings round the dome, flown, timed), Old Bram's wisps (8, one up under the glass; they shy
+  from you), Sable's targets (10 over the pond in 45 s, with bolts), Coach Dunn's hat-trick (`play.onGoal`), Mara's
+  crates (3 crates or barrels at rest in the ring by her stall). Mayor Odette in the square introduces them, and when
+  all five are done throws the festival (the crowd comes to the square along the lanes, and a fireworks show).
+  What's done and the bests are in `localStorage` (`ll-jobs`); the credits they pay go into the save.
+- The rings, the wisps and targets' hearts, and the diamonds are three instanced `MeshBasicMaterial` draws (no new
+  programs), made at load and shown only while in use; sparkle is the fireworks' `Sparks`.
 
 ### Per-frame code
 

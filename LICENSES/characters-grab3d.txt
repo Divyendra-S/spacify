@@ -14,6 +14,12 @@ src/people/cyborg.glb: "Cyborg" (rigged), from Grab3D
 https://grab3d.com/models/characters/cyborg/
 Downloaded 2026-12-01 (cyborg-rigged.glb, 14,361,172 bytes).
 
+src/people/folk/{astronaut,wizard,ninja,knight,cyborg}.glb: the townsfolk's light copies of these four and of the
+astronaut (LICENSES/astronaut-grab3d.txt), made here 2026-12-02: each mesh simplified to 20,000 triangles with
+meshoptimizer (simplifyWithAttributes, weighing normals and UVs), unused vertices dropped, the walk and run clips
+dropped, the colour and normal maps scaled to 1024 px and the roughness/metal map to 512 px (re-encoded as JPEG).
+The skin and bones are as they were. The same CC0 dedication applies.
+
 Each came with the same licence file, which follows, unchanged.
 
 CC0 1.0 Universal (CC0 1.0) Public Domain Dedication

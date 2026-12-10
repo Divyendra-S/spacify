@@ -29,6 +29,9 @@
       #marker { left: 0; top: 0; display: none; }
       #marker i { position: absolute; left: -7px; top: -7px; width: 12px; height: 12px; border: 1.5px solid #7fd8ff; transform: rotate(45deg); }
       #marker span { position: absolute; left: 14px; top: -8px; font-size: 11px; color: #bfeaff; white-space: nowrap; }
+      #bubble { left: 0; top: 0; display: none; max-width: 30ch; padding: 5px 10px 6px; border-radius: 9px; background: #fbf6e8ee; color: #2a2620; text-shadow: none; font: 13px/1.35 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
+      #bubble::after { content: ''; position: absolute; left: calc(50% - 6px); bottom: -6px; border: 6px solid transparent; border-bottom: 0; border-top-color: #fbf6e8ee; }
+      #bubble b { display: block; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: #9a6a2a; }
       #perf { top: 60px; right: 26px; font-size: 11px; white-space: pre; text-align: right; background: #000a; padding: 6px 10px; display: none; }
       body.perf #perf { display: block; }
       #start { left: 50%; bottom: 16%; transform: translateX(-50%); text-align: center; font-size: 12px; letter-spacing: 0.14em; line-height: 2.2; }
@@ -57,6 +60,7 @@
     <div class="hud off" id="msg"></div>
     <div class="hud" id="prompt"></div>
     <div class="hud" id="marker"><i></i><span id="marklabel"></span></div>
+    <div class="hud" id="bubble"></div>
     <div class="hud" id="perf"></div>
     <div class="hud" id="objective"></div>
     <div class="hud" id="start"></div>

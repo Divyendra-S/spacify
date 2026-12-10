@@ -23,7 +23,7 @@ const URLS: Record<Look, string> = {
   knight: new URL('../people/folk/knight.glb', import.meta.url).href,
   cyborg: new URL('../people/folk/cyborg.glb', import.meta.url).href,
 }
-export type FolkModels = Map<Look, { scene: THREE.Object3D }>
+export type FolkModels = Map<string, { scene: THREE.Object3D }>
 /** The five light models, loading (about 9 MB in all; start it early). A model that fails is left out. */
 export const loadFolk = async (): Promise<FolkModels> => {
   const loader = new GLTFLoader(), m: FolkModels = new Map()
@@ -33,7 +33,7 @@ export const loadFolk = async (): Promise<FolkModels> => {
 
 /** Who someone is: a name (shown when they talk), which model in which colours, and a spot to keep to (or none: they
  * walk the lanes). */
-export type FolkSpec = { name: string; look: Look; hue: number; home?: { x: number; z: number; yaw: number } }
+export type FolkSpec = { name: string; look: string; hue: number; home?: { x: number; z: number; yaw: number } }
 
 // the rest of the town: walkers, two of each figure in other colours
 const WALKERS: FolkSpec[] = [
@@ -97,6 +97,7 @@ export class Person {
   air = false // thrown
   dip = 0
   wave = 0 // 0..1, eased
+  arm: number | null = null // the raised arm's pitch, if not a wave's (the Isles: chopping, fiddling, reading)
   /** jobs.ts: they have something for you (they wave when you're in sight) */
   beckon = false
   greetT = 0 // s till they'd greet you again
@@ -139,7 +140,7 @@ export class Person {
     d.look = this.lookE
     // (a wave is the arm raised the way you'd aim, swung a little)
     d.aim = this.wave
-    d.pitch = this.wave > 0.01 ? THREE.MathUtils.lerp(this.pitchE, 0.95 + 0.3 * Math.sin(time * 9 + this.index), this.wave) : this.pitchE
+    d.pitch = this.wave > 0.01 ? THREE.MathUtils.lerp(this.pitchE, this.arm ?? 0.95 + 0.3 * Math.sin(time * 9 + this.index), this.wave) : this.pitchE
     this.suit.group.position.copy(this.pos)
     this.suit.group.rotation.set(0, this.yaw, 0)
     this.suit.animate(d)

@@ -1,0 +1,18 @@
+src/isles/people/{ranger,huntress,peasant,farmer,elder,maid,baker,lass}.glb: the Isles' villagers, made here 2026-12-10
+from two free packs by Quaternius (https://quaternius.com), both CC0 1.0 Universal (public domain:
+https://creativecommons.org/publicdomain/zero/1.0/):
+
+- "Modular Character Outfits - Fantasy", Standard (free) version
+  https://quaternius.itch.io/modular-character-outfits-fantasy
+  Downloaded 2026-12-10 (Modular Character Outfits - Fantasy[Standard].zip, 294,347,394 bytes): the Peasant and Ranger
+  outfits, male and female, with their textures and colour variants.
+- "Universal Base Characters", Standard (free) version
+  https://quaternius.itch.io/universal-base-characters
+  Downloaded 2026-12-10 (Universal Base Characters[Standard].zip, 128,968,391 bytes): the heads (cut from the base
+  bodies), eyes, eyebrows and hairstyles.
+
+Each figure is an outfit's parts, the base body's head (its triangles weighted to the head and neck bones), eyes, brows
+and up to two hairstyles, merged into one skinned mesh on the outfit's skeleton, with its bones renamed to the rig the
+game's gait drives (pelvis -> Hips, spine_01 -> Spine02, thigh_l -> LeftUpLeg, ...). Their textures are cropped to what
+the mesh uses and packed into one atlas (colour 2048x1024, normal and roughness/metal 1024x512, JPEG); the hair's grey
+texture is tinted a colour per figure.

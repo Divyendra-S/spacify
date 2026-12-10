@@ -25,6 +25,9 @@ export function finishPass(exposure: number) {
       uLook: { value: 0 }, // 0: the airless look (ACES); 1: under the dome, Small Magic's
       uIndoor: { value: 0 }, // 1 in a house's rooms (city/homes.ts): there the creases darken again
       uSlow: { value: 0 }, // 0..1: time slowed by your magic (fx/magic.ts): the colour drains and cools, the edges close in
+      uRays: { value: 0 }, // light shafts from the sun (`sun`) through gaps in what stands against the sky: how strong (the Isles)
+      uRaysT: { value: 1 }, // how bright the sky must be to shine through
+      uRaysCol: { value: new THREE.Color(1, 0.8, 0.6) },
     },
     vertexShader: /* glsl */ `
       precision highp float;
@@ -39,7 +42,8 @@ export function finishPass(exposure: number) {
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform sampler2D tDiffuse, tDepth;
-      uniform float time, aspect, sunSeen, uLook, uIndoor, uSlow;
+      uniform float time, aspect, sunSeen, uLook, uIndoor, uSlow, uRays, uRaysT;
+      uniform vec3 uRaysCol;
       uniform vec2 sun, uProj, uTexel, uNearFar;
       in vec2 vUv;
       // the distance along the view of a depth (reversed: n f / (n + d (f - n)))
@@ -117,6 +121,22 @@ export function finishPass(exposure: number) {
           fl += vec3(0.55, 0.75, 1.0) * streak * 0.6;
           float glare = exp(-length(sd) * 4.0) * 0.07;
           c += (fl + vec3(1.0, 0.85, 0.7) * glare) * sunSeen;
+        }
+        if (uRays > 0.001) {
+          // light shafts: the bright sky's light carried along the line from the sun, cut off by whatever stands against
+          // it (anything drawn in front of the sky has depth), so it streams through the gaps; 18 steps, jittered
+          vec2 dir = sun - vUv;
+          vec2 st = dir / 18.0;
+          vec2 uv = vUv + st * rand(vUv * 31.7 + fract(time));
+          float acc = 0.0, w = 1.0;
+          for (int i = 0; i < 18; i++) {
+            vec2 q = clamp(uv, vec2(0.002), vec2(0.998));
+            float l = dot(texture(tDiffuse, q).rgb, vec3(0.2126, 0.7152, 0.0722));
+            acc += step(texture(tDepth, q).r, 0.0) * smoothstep(uRaysT, uRaysT * 2.2, l) * w;
+            w *= 0.94;
+            uv += st;
+          }
+          c += uRaysCol * acc * uRays * exp(-length(dir * vec2(aspect, 1.0)) * 1.4) / 18.0;
         }
         vec3 hdr = max(c, 0.0);
         c = sRGBTransferOETF(vec4(ACESFilmicToneMapping(hdr), 1.0)).rgb;

@@ -118,8 +118,8 @@ function bakeGalaxy(renderer: THREE.WebGLRenderer) {
       glow *= 1.0 - 0.8 * rift;
       vec3 col = mix(vec3(0.5, 0.62, 1.0), vec3(1.0, 0.78, 0.56), core) * glow;
       float neb = smoothstep(0.58, 0.85, fbm(dir * 4.0 + 11.0, 4) * 0.5 + 0.5) * band;
-      col += vec3(0.95, 0.32, 0.62) * neb * 0.55;
-      col += vec3(0.2, 0.62, 0.75) * smoothstep(0.62, 0.9, fbm(dir * 5.0 + 21.0, 4) * 0.5 + 0.5) * band * 0.4;
+      col += vec3(0.95, 0.32, 0.62) * neb * 0.3;
+      col += vec3(0.2, 0.62, 0.75) * smoothstep(0.62, 0.9, fbm(dir * 5.0 + 21.0, 4) * 0.5 + 0.5) * band * 0.22;
       float st = hash13(floor(dir * 1100.0));
       col += vec3(1.0) * step(1.0 - (0.001 + 0.05 * band * n2), st) * (0.15 + 0.5 * band);
       outColor = vec4(sqrt(clamp(col * 0.7, 0.0, 1.0)), band);
@@ -142,7 +142,7 @@ export const NIGHT_GLSL = /* glsl */ `
     vec3 s = normalize(g + 0.25 + 0.5 * vec3(nh(g + 1.7), nh(g + 3.1), nh(g + 5.3)));
     vec3 dd = d - s;
     float b = nh(g + 9.7);
-    float k = exp(-dot(dd, dd) * 8e5) * (0.16 + 7.0 * pow(b, 9.0)) * (0.75 + 0.25 * sin(uNow * (2.0 + 4.0 * b) + h * 60.0));
+    float k = exp(-dot(dd, dd) * 8e5) * (0.16 + 7.0 * pow(b, 9.0)) * (0.9 + 0.1 * sin(uNow * (1.0 + 2.0 * b) + h * 60.0));
     return mix(vec3(0.7, 0.8, 1.15), vec3(1.15, 0.92, 0.7), nh(g + 2.3)) * k;
   }
   // curtains of aurora in the north: sheets standing up from a fold, drifting; 14 slices of the air up through them
@@ -166,7 +166,7 @@ export const NIGHT_GLSL = /* glsl */ `
     float above = smoothstep(-0.01, 0.12, d.y);
     // the ringed planet, low in the north-east: a ball lit from the side, banded; its rings round it
     vec3 P = uPlanet;
-    float R = 0.12, tc = dot(d, P), h2 = R * R - (1.0 - tc * tc);
+    float R = 0.045, tc = dot(d, P), h2 = R * R - (1.0 - tc * tc); // (its radius, in radians: about 5° across, 12° with its rings)
     vec3 RN = normalize(vec3(0.3, 1.0, -0.25));
     vec3 L = normalize(vec3(-0.9, 0.35, -0.25));
     float tp = h2 > 0.0 ? tc - sqrt(h2) : 1e9;
@@ -186,7 +186,7 @@ export const NIGHT_GLSL = /* glsl */ `
       float ring = length(n * R - L * rs) / R;
       float sh = 1.0 - 0.6 * step(1.35, ring) * step(ring, 2.25) * step(rs, 0.0);
       vec3 pc = alb * (smoothstep(-0.1, 0.5, nl) * 1.9 * sh + 0.05) + vec3(0.3, 0.4, 0.9) * pow(1.0 - max(-dot(n, d), 0.0), 3.0) * 0.5;
-      c = mix(c, pc * ${K.toFixed(3)} * mix(1.0, 0.75, uNight), vis * smoothstep(0.0, 0.004, h2));
+      c = mix(c, pc * ${K.toFixed(3)} * mix(1.0, 0.75, uNight), vis * smoothstep(0.0, R * R * 0.28, h2));
     }
     if (rr > 1.35 && rr < 2.25 && tr > 0.0 && tr < tp) {
       float b = nz(vec2(rr * 1.3, 0.61));
@@ -200,11 +200,11 @@ export const NIGHT_GLSL = /* glsl */ `
     vec3 add = vec3(0.0);
     // the Milky Way, and stars
     vec4 g = textureCube(uGalaxy, d);
-    add += g.rgb * g.rgb * 1.6;
+    add += g.rgb * g.rgb * 1.3;
     add += stars(d, 70.0, 0.32) + stars(d, 190.0, 0.03 + 0.3 * g.a) * 0.6;
-    // a falling star, now and then
+    // a falling star, now and then (one in four 6 s slots)
     float slot = floor(uNow / 6.0), ph = fract(uNow / 6.0) / 0.1;
-    if (ph < 1.0) {
+    if (ph < 1.0 && nh(vec3(slot, 7.0, 8.0)) < 0.25) {
       vec3 a = normalize(vec3(nh(vec3(slot, 1.0, 2.0)) - 0.5, 0.45 + 0.4 * nh(vec3(slot, 3.0, 4.0)), nh(vec3(slot, 5.0, 6.0)) - 0.5));
       vec3 t = normalize(cross(a, vec3(0.3, 1.0, 0.2))) * 0.4;
       vec3 head = a + t * ph, tail = a + t * max(ph - 0.35, 0.0);
@@ -237,7 +237,7 @@ export const NIGHT_GLSL = /* glsl */ `
     }
     add += mcol + vec3(0.6, 0.72, 1.0) * (exp(-ang * 30.0) * 0.9 + exp(-ang * 6.0) * 0.18) * ${K.toFixed(3)};
     // aurora, to the north
-    if (d.z < 0.3 && d.y > 0.015) add += aurora(d) * 0.3 * ${K.toFixed(3)} * smoothstep(0.015, 0.08, d.y);
+    if (d.z < 0.3 && d.y > 0.015) add += aurora(d) * 0.17 * ${K.toFixed(3)} * smoothstep(0.015, 0.08, d.y);
     return c + add * uNight;
   }
 `

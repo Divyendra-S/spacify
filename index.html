@@ -75,6 +75,14 @@
       #objective b { color: #ffb347; letter-spacing: 0.2em; font-size: 10px; margin-right: 10px; font-weight: 600; }
       #objective span { margin-left: 14px; opacity: 0.75; font-size: 11px; color: #bfeaff; }
       #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; }
+      .alert { left: 0; top: 0; display: none; width: 12px; height: 12px; border: 2px solid #fff; background: #0006; box-shadow: 0 0 4px #000c; overflow: hidden; }
+      .alert div { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; background: #ffe7a0; }
+      .alert[data-s='1'] { border-color: #ffc23a; } .alert[data-s='1'] div { background: #ffb21e; }
+      .alert[data-s='2'] { border-color: #ff4a3a; } .alert[data-s='2'] div { background: #ff3b2a; }
+      .alert[data-s='3'] { border-color: #fff; box-shadow: 0 0 10px #fff; } .alert[data-s='3'] div { background: #fff; height: 100% !important; }
+      .alert[data-s='4'] { border-color: #ff8a1e; box-shadow: 0 0 12px #ff7a00; } .alert[data-s='4'] div { background: #ff8a1e; height: 100% !important; }
+      #wanted { left: 26px; top: 92px; display: none; color: #ffd27a; font: 12px/1 ui-monospace, monospace; letter-spacing: 0.12em; }
+      #hurt { position: fixed; inset: 0; background: radial-gradient(closest-side, transparent 55%, rgba(150, 10, 10, 0.75) 100%), rgba(60, 0, 0, 0.12); opacity: 0; pointer-events: none; z-index: 2; }
       #veil { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 45%, #fff 0%, #f2f2fa 50%, #dcdcec 100%); opacity: 0; pointer-events: none; z-index: 1; }
       #pause { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; text-align: center; background: #000a; border: 1px solid #ffffff33; border-radius: 6px; padding: 18px 30px; letter-spacing: 0.2em; font-size: 13px; text-transform: uppercase; z-index: 3; }
       #pause.off { pointer-events: none; }
@@ -101,6 +109,7 @@
     <div class="hud off" id="pause">Click to play<small>the mouse looks and steers · Esc frees it</small></div>
     <div id="reticle"></div>
     <div id="flash"></div>
+    <div id="hurt"></div>
     <div id="veil"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

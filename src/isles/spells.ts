@@ -159,11 +159,15 @@ export class Spells {
     return g > -50 ? p.setY(g) : p
   }
 
+  /** Each spell cast (its number in the bar): Haven's watch hears the loud ones. */
+  onCast: (i: number) => void = () => {}
+
   /** A click: the spell picked, at the middle of the view. */
   cast() {
     const i = this.sel, w = this.walker
     if (this.wait[i] > 0) return
     this.wait[i] = SPELLS[i].wait
+    this.onCast(i)
     this.armT = 0.5
     const T = _c
     if (i === 0 || i === 1) {

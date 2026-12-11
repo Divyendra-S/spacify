@@ -285,7 +285,8 @@ export function buildVillage() {
     }
     rings.push({ x: h.x, z: h.z, r: R - 0.06, w: 0.12, gaps: [h.face], gap: dw / 2 - 0.08, y0: h.y - 0.5, top: h.y + W + 0.3 })
     ceils.push(disc(h.x, h.z, R - 0.1, h.y + (h.tall ? room + 0.1 : W + 0.45)))
-    if (!tiled) levels.push(disc(h.x, h.z, R * 0.7, h.y + W - 0.1 + roofH * 0.85))
+    // (the roof, to stand on: its dome, or Haven's cone)
+    levels.push(tiled ? { ...disc(h.x, h.z, rr + 0.25, h.y + W - 0.05), cone: roofH * 2.1 } : { ...disc(h.x, h.z, rr, h.y + W - 0.1), dome: roofH })
     furnish(h, L, P, room)
     kit.add(new THREE.CylinderGeometry(R + 0.07, R + 0.12, 0.55, 48, 1, true), L(M(0, 0.0, 0)), S.stone, STONE2)
     // the roof: a lumpy dome of turf, a thick lip of moss round its foot (under snow at Frostpeak); at Haven, a cone

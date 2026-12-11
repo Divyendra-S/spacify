@@ -4,7 +4,8 @@ import { K, airUniforms } from '../city/air'
 import { Lamps } from '../render/lamps'
 import { Shadows, castShadows } from '../render/shadows'
 import { Walker, type WalkInput, type WalkWorld } from '../people/walker'
-import { loadSuitModel } from '../people/suit'
+import { Suit, loadSuitModel } from '../people/suit'
+import { loadMoves } from '../people/moves'
 import type { Cistern } from '../base/cistern'
 import { Controls } from '../input'
 import { Perf } from '../perf'
@@ -25,6 +26,7 @@ import { ISLE_CAST as CAST, IsleFolk, isleCastIndex, loadIsleFolk, rememberIsle 
 import { buildRain } from './rain'
 import { makeAtlas } from './atlas'
 import { Spells } from './spells'
+import { Watch } from './watch'
 import type { Topic } from './talk'
 
 // The Isles (AGENTS.md "The Isles"): `?isles` in the URL. A village on a rock afloat over a sea of cloud, an hour
@@ -42,6 +44,8 @@ const FW_SPOTS = [GROVE, STARS, ...FAR.slice(1, 6), SKIES[1]]
 
 export async function startIsles(say: (s: string) => Promise<void>) {
   const folkModels = loadIsleFolk() // (about 12 MB: start it first)
+  // how everyone moves: motion-captured clips (people/moves.ts); without them, the gait drawn in code
+  const moves = loadMoves(new URL('./people/moves.bin', import.meta.url).href).catch(e => (console.error('the clips failed to load:', e), null))
   dusk()
   nightPalette(renderer)
   await say('Raising the isles…')
@@ -99,6 +103,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
   // ---- the people
   await say('Waking the village…')
+  Suit.moves = await moves
   const folk = new IsleFolk(root, await folkModels)
   for (const p of folk.people) p.suit.mesh?.layers.enable(REFLECT)
 
@@ -124,7 +129,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const start = () => goTo(regionOf(walker.pos.x, walker.pos.z))
   goTo(REGIONS[0])
   const nowhere = { walls: [], discs: [], floors: [], holes: [] } as unknown as Cistern
-  const walkWorld: WalkWorld = { g: G, groundY, cistern: nowhere, extra: [], boxes, more: discs, rocks: { discs: [], count: 0 }, pressurised: false, levels: v.levels, rings: v.rings, ceils: v.ceils, jump: 4.6 }
+  const walkWorld: WalkWorld = { g: G, groundY, cistern: nowhere, extra: [], boxes, more: discs, rocks: { discs: [], count: 0 }, pressurised: false, levels: v.levels, rings: v.rings, ceils: v.ceils, jump: 4.6, climb: true }
   const walkInput: WalkInput = { fwd: 0, right: 0, fast: false, slow: false, jump: false, hold: false, look: new THREE.Vector2() }
   // your magic (spells.ts): the bar of spells, a click casts; Q blinks, X slams
   const spells = new Spells(root, lamps, solid, walker, walkWorld, folk, water.level, (x, z, s) => water.ripple(x, z, s, now))
@@ -136,6 +141,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   // what's hidden until it's needed is shown for it (three compiles only what's visible)
   await say('Warming up the shaders…')
   const camWorld = new THREE.Vector3(), camQuat = new THREE.Quaternion()
+  let held: THREE.Vector3[] | null = null // (isles.view(from, at): the camera held there, for a look at something)
   walker.update(walkInput, 1 / 60, walkWorld)
   walker.camera(camWorld, camQuat)
   root.position.copy(camWorld).negate()
@@ -198,16 +204,19 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   document.body.appendChild(bar)
   const kbd = (s: string) => `<kbd>${s}</kbd>`
-  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below &nbsp;${kbd('1')}–${kbd('9')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
+  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below (by a guard: strike, or a takedown) &nbsp;right-click: parry &nbsp;${kbd('1')}–${kbd('9')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
   $('loading').classList.add('gone')
   const pause = $('pause')
   const controls = new Controls(renderer.domElement)
   controls.onLock = locked => pause.classList.toggle('off', locked)
   pause.addEventListener('click', () => controls.lock())
   renderer.domElement.addEventListener('click', () => {
-    if (controls.locked && !scope.on && !talkWith) spells.cast()
+    if (controls.locked && !scope.on && !talkWith && !watch.strike(walker)) spells.cast()
     controls.lock()
   })
+  // (a right-click parries, in a fight)
+  renderer.domElement.addEventListener('mousedown', e => e.button === 2 && controls.locked && watch.parry(walker))
+  renderer.domElement.addEventListener('contextmenu', e => e.preventDefault())
   addEventListener('wheel', e => controls.locked && !scope.on && spells.pick(spells.sel + Math.sign(e.deltaY)))
   // the telescope's view: a round eyepiece
   const scopeEl = document.createElement('div')
@@ -225,8 +234,43 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   const _map = [0, 0, 0, 0]
   walker.onStep = st => sound.footstep(stepKind(), st)
-  let landV = 0
+  let landV = 0 // how fast you came down, this frame
   walker.onLand = v => (sound.land(v * 0.5), (landV = v), spells.landed(v))
+  // a long fall hurts and a longer one kills (you wake where you came in), unless you go on into a roll (⇧) or come
+  // down in deep water; you heal after a few seconds. Hurt, the screen's edge reddens.
+  const hurt = $('hurt')
+  let hp = 100, hurtK = 0, hurtShown = 0, calmT = 0, flewT = 0
+  const hurtBy = (n: number, why: string) => {
+    hp -= n
+    calmT = 3
+    hurtK = Math.min(1, 0.4 + n / 70)
+    spells.magic.shake = Math.max(spells.magic.shake, 0.2 + n / 200)
+    if (hp > 0) return
+    hp = 100
+    hurtK = 0
+    start()
+    watch.reset()
+    flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1600, easing: 'ease-out' })
+    tell(why)
+  }
+  // Haven's watch: its guards see you, come to look, chase and strike (watch.ts)
+  const watch = new Watch(folk, v.rings, boxes)
+  watch.onStrike = (n, x, z) => {
+    const dx = walker.pos.x - x, dz = walker.pos.z - z, d = Math.hypot(dx, dz) || 1
+    if (!walker.perform('hit', Math.atan2(dx, dz), 1.2, -1.8)) walker.vel.set((dx / d) * 4, 2.5, (dz / d) * 4)
+    sound.thud(10)
+    hurtBy(n, 'The watch caught you. Keep out of their sight: in the crowd, behind walls, by night.')
+  }
+  watch.onTip = s => spells.say(s, 7)
+  spells.onCast = i => watch.uproar(i)
+  // (swords: the guards', and yours in a fight)
+  const sword = new Kit()
+  sword.add(new THREE.BoxGeometry(0.045, 0.72, 0.01), new THREE.Matrix4().makeTranslation(0, 0.48, 0), S.iron, 0xd8dce2)
+  sword.add(new THREE.BoxGeometry(0.2, 0.028, 0.04), new THREE.Matrix4().makeTranslation(0, 0.11, 0), S.iron, 0x8a6a34)
+  sword.add(new THREE.CylinderGeometry(0.017, 0.017, 0.2, 6), null, S.wood, 0x3a2618)
+  sword.add(new THREE.SphereGeometry(0.026, 6, 4), new THREE.Matrix4().makeTranslation(0, -0.11, 0), S.iron, 0x8a6a34)
+  const swordGeo = sword.mesh(solid).geometry
+  watch.arm(() => new THREE.Mesh(swordGeo, solid))
   walker.onJump = () => sound.jump()
 
   // ---- the boat: E by it gets you in (you stand in it; W/S row, A/D turn), E again puts you ashore
@@ -391,7 +435,8 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
     if (e.code === 'KeyQ' && !scope.on) fish.state || canFish() ? fishKey() : spells.blink()
     if (e.code === 'KeyX' && !scope.on) spells.slam()
-    if (e.code === 'Space') walkInput.jump = true
+    if (e.code === 'KeyZ') watch.sense()
+    if (e.code === 'Space' && (e.repeat || !watch.dodge(walker))) walkInput.jump = true
     if (e.code === 'KeyF' && !scope.on) walker.toggleFly()
     if (e.code === 'KeyV') walker.toggleView()
     if (e.code === 'KeyH') document.body.classList.toggle('clean')
@@ -410,7 +455,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
   })
   const perf = new Perf(renderer)
-  Object.assign(window, { renderer, scene, walker, perf, quality, spells, isles: { land, village, flora, water, lake: water.lake, sky, life, lamps, groundY, folk, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()) } })
+  Object.assign(window, { renderer, scene, walker, perf, quality, spells, isles: { land, village, flora, water, lake: water.lake, sky, life, lamps, groundY, folk, watch, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()), view: (from?: number[], at?: number[]) => void (held = from && at ? [new THREE.Vector3(...from), new THREE.Vector3(...at)] : null) } })
 
   // ---- the frame
   const look = { x: 0, y: 0 }
@@ -529,6 +574,13 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // wading: rings round your feet as you go, and a splash as you land in it (a big one, from high up)
     const level = inIsle(LAKE, p.x, p.z) ? LAKE_W : water.level, deep = level - groundY(p.x, p.y, p.z)
     const inWater = deep > 0.03 && p.y < level + 0.15 && (level === LAKE_W || Math.hypot(p.x - POND.x, p.z - POND.z) < POND.r + 3 + Math.hypot(STREAM.x1 - POND.x, STREAM.z1 - POND.z))
+    flewT = walker.flying ? 0.5 : flewT - dt
+    const fell = landV / Math.sqrt(walker.size), hit = flewT > 0 || deep > 1.2 ? 0 : Math.max(0, fell - (walker.rolling ? 13.5 : 11)) * 25
+    if (hit > 0) hurtBy(hit, 'That fall was too far. Keep going as you land and you roll out of it, or come down in deep water.')
+    if ((calmT -= dt) < 0) hp = Math.min(100, hp + 12 * dt)
+    hurtK *= Math.exp(-dt * 1.2)
+    const hk = Math.max(hurtK, (1 - hp / 100) * 0.75)
+    if (Math.abs(hk - hurtShown) > 0.01 || (hk < 0.01 && hurtShown > 0)) hurt.style.opacity = (hurtShown = hk < 0.01 ? 0 : hk).toFixed(2)
     const speed = Math.hypot(walker.vel.x, walker.vel.z)
     if (inWater && ((!wasGrounded && walker.grounded) || !wasIn)) {
       const big = Math.min(1, landV / 18)
@@ -542,6 +594,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     } else if (inWater && speed > 0.4 && (ripT -= dt) < 0) (ripT = 0.32), water.ripple(p.x, p.z, 0.75, wtime)
     wasIn = inWater
     wasGrounded = walker.grounded
+    landV = 0
 
     // the hours: day and night, the shower and the rainbow after it
     if (cycle) {
@@ -566,7 +619,8 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
     // the camera: it stays at the origin, the world moves
     scope.k += ((scope.on ? 1 : 0) - scope.k) * Math.min(1, dt * 6)
-    walker.camera(camWorld, camQuat, dt)
+    if (held) camWorld.copy(held[0]), camQuat.setFromRotationMatrix(_m.lookAt(held[0], held[1], _u.set(0, 1, 0)))
+    else walker.camera(camWorld, camQuat, dt)
     if (spells.magic.shake > 0) camWorld.add(_u.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spells.magic.shake * 2))
     // (your edges glow in your magic's colour as you fly or cast)
     ;(walker.suit.material.uniforms.uAura.value as THREE.Color).copy(spells.magic.aura).multiplyScalar((0.12 * (walker.flying ? 1 : 0) + 0.3 * walker.aim) * K * 0.7)
@@ -648,6 +702,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     water.swim(wdt, time, walker.pos)
     // the people
     folk.update(wdt, walker.pos, camWorld, fwd, nightK > 0.6)
+    watch.update(wdt, walker, walkInput.slow, nightK, rainK, camera, camWorld)
     // the fire: its light flickering, its embers going up
     flick = 0.82 + 0.1 * Math.sin(wtime * 13.7) * Math.sin(wtime * 7.3 + 1) + 0.08 * Math.sin(wtime * 23.1)
     for (emberN += wdt * 22; emberN >= 1; emberN--) {

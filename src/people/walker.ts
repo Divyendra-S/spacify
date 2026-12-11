@@ -43,6 +43,7 @@ export type WalkWorld = {
   levels?: Level[] // floors and things to stand on that aren't the ground: a house's floor, a bed, a trampoline
   ceils?: Level[] // and ceilings over you
   jump?: number // m/s a jump leaves the ground at, outside (default 2.7: on Vesk, 2.2 m up)
+  climb?: boolean // free running (the Isles): see Walker.reach
 }
 
 // A level surface: a rectangle in plan (or a disc, radius r, round (cx, cz)) on a plane through (cx, y, cz) with slope
@@ -60,9 +61,45 @@ const inWall = (ring: Ring, x: number, y: number, z: number, m: number) => {
   for (const g of ring.gaps) if (Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) * ring.r < ring.gap - (m === R ? 0 : m)) return false
   return true
 }
-export type Level = { x0: number; x1: number; z0: number; z1: number; cx: number; cz: number; y: number; gx: number; gz: number; bounce?: number; r?: number }
-export const levelAt = (l: Level, x: number, z: number) =>
-  (l.r ? (x - l.cx) ** 2 + (z - l.cz) ** 2 < l.r * l.r : x >= l.x0 && x <= l.x1 && z >= l.z0 && z <= l.z1) ? l.y + l.gx * (x - l.cx) + l.gz * (z - l.cz) : NaN
+// A disc can be a roof: a dome (half an ellipsoid, `dome` m high over its rim) or a cone (`cone` m high).
+export type Level = { x0: number; x1: number; z0: number; z1: number; cx: number; cz: number; y: number; gx: number; gz: number; bounce?: number; r?: number; dome?: number; cone?: number }
+export const levelAt = (l: Level, x: number, z: number) => {
+  if (!l.r) return x >= l.x0 && x <= l.x1 && z >= l.z0 && z <= l.z1 ? l.y + l.gx * (x - l.cx) + l.gz * (z - l.cz) : NaN
+  const q = ((x - l.cx) ** 2 + (z - l.cz) ** 2) / (l.r * l.r)
+  return q < 1 ? l.y + (l.dome ? l.dome * Math.sqrt(1 - q) : l.cone ? l.cone * (1 - Math.sqrt(q)) : 0) : NaN
+}
+
+// Something to take hold of (free running, Walker.reach): a ring's face or top, a box's side or top edge, a level's
+// rim; round (cx, cz, r) or a rectangle in plan; its top and foot, and free if nothing's under its edge to brace your
+// feet on. And the point of it held: its place in plan, the way out from it, how far out you are.
+type Hold = {
+  round: boolean; cx: number; cz: number; r: number; x0: number; x1: number; z0: number; z1: number
+  ring: Ring | null; lvl: Level | null; top: number; lo: number; free: boolean
+  x: number; z: number; nx: number; nz: number; d: number
+}
+const hold = (): Hold => ({ round: false, cx: 0, cz: 0, r: 0, x0: 0, x1: 0, z0: 0, z1: 0, ring: null, lvl: null, top: 0, lo: 0, free: false, x: 0, z: 0, nx: 0, nz: 1, d: 0 })
+// the point of h nearest (px, pz), the way out there, and how far out (px, pz) is
+const place = (h: Hold, px: number, pz: number) => {
+  if (h.round) {
+    const ex = px - h.cx, ez = pz - h.cz, d = Math.hypot(ex, ez) || 1e-6
+    // (inside a ring wall: its inner face, the way out from it inward)
+    const r = h.ring && d < h.ring.r ? h.ring.r - h.ring.w : h.r, s = h.ring && d < h.ring.r ? -1 : 1
+    h.nx = (s * ex) / d
+    h.nz = (s * ez) / d
+    h.x = h.cx + (ex / d) * r
+    h.z = h.cz + (ez / d) * r
+    h.d = s * (d - r)
+    return
+  }
+  h.x = THREE.MathUtils.clamp(px, h.x0, h.x1)
+  h.z = THREE.MathUtils.clamp(pz, h.z0, h.z1)
+  const ex = px - h.x, ez = pz - h.z
+  h.d = Math.hypot(ex, ez)
+  if (Math.abs(ex) > Math.abs(ez)) (h.nx = Math.sign(ex)), (h.nz = 0)
+  else (h.nx = 0), (h.nz = Math.sign(ez) || 1)
+}
+const GRIP = 2.42 // hip heights from your feet up to the edge you hang from (the clips' hands, 2.15, and a wrist over)
+const BRACE = 0.32 // and out from the wall to your hips, your feet on it (a free hang: under the edge)
 
 const _f = new THREE.Vector3()
 const _r = new THREE.Vector3()
@@ -79,6 +116,14 @@ const FLY_FAST = 30
 const FLY_TOP = 600 // m over the ground at most
 const NEAR_MAX = 64
 const ease = (dt: number, rate: number) => 1 - Math.exp(-dt * rate)
+// a clip's length (s), and where its hips end up (hip heights, the figure's frame), for the moves free running times
+const clipDur = (n: string) => Suit.moves?.clips[n]?.dur ?? 1
+const clipEnd = (n: string, out: THREE.Vector3) => {
+  const m = Suit.moves, c = m?.clips[n]
+  if (!m || !c) return out.set(0, 0, -0.5)
+  const k = (c.at + c.n - 1) * m.B * 4 + (m.B - 1) * 4
+  return out.set(m.data[k] / 2048, m.data[k + 1] / 2048, m.data[k + 2] / 2048)
+}
 // one step of a critically damped spring pulling x to `to` (its speed kept in v[axis]), exact for a constant target
 function spring(x: number, to: number, v: THREE.Vector3, axis: 'x' | 'y' | 'z', k: number, h: number) {
   const e = x - to, u = v[axis] + k * e, f = Math.exp(-k * h)
@@ -113,6 +158,7 @@ export class Walker {
   flying = false
   private flyT = 0 // 0..1, eased in and out
   private flyFast = 0 // 0 hovering .. 1 flat out
+  private brake = 12 // how fast you stop when you let go (set as you let go)
   private tilt = 0 // rad the body's tipped forward, flying
   private bankF = 0 // and rolled into a turn
   private lastYawF = 0
@@ -177,6 +223,7 @@ export class Walker {
     this.pivotSet = false
     this.flying = this.slamming = false
     this.flyT = this.tilt = this.bankF = 0
+    this.loose()
     this.suit.reset()
   }
 
@@ -184,6 +231,7 @@ export class Walker {
   toggleFly() {
     this.flying = !this.flying
     this.slamming = false
+    this.loose()
     if (this.flying) {
       this.grounded = false
       this.flip = this.flipRate = 0
@@ -194,7 +242,8 @@ export class Walker {
 
   /** X: from the air, a dive at the ground (`onSlam` when you hit it); on the ground, false (the blast is now). */
   slam() {
-    if (this.grounded && !this.flying) return false
+    if (this.grounded && !this.flying && this.mode === 'walk') return false
+    this.loose()
     this.flying = false
     this.slamming = true
     this.vel.set(this.vel.x * 0.15, -24, this.vel.z * 0.15)
@@ -211,6 +260,7 @@ export class Walker {
     const cp = Math.cos(this.camPitch)
     const dir = this.flying ? _d.set(-Math.sin(this.camYaw) * cp, Math.sin(this.camPitch), -Math.cos(this.camYaw) * cp) : _d.set(-Math.sin(this.camYaw), 0, -Math.cos(this.camYaw))
     let went = 0
+    this.loose()
     for (let s = 0.4; s <= max; s += 0.4) {
       _t.copy(to).addScaledVector(dir, 0.4)
       if (this.flying) {
@@ -269,6 +319,10 @@ export class Walker {
         const fy = levelAt(l, x, z)
         if (fy <= y + STEP * this.size && fy > best) (best = fy), (this.under = l)
       }
+    // (free running: a box's top; the walls keep you out of it from the side, so you're only over it having come down
+    // on it or climbed onto it)
+    if (w.climb)
+      for (const b of w.boxes) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && b.y1 <= y + STEP * this.size && b.y1 > best && !(b.on && !b.on())) (best = b.y1), (this.under = null)
     let open = y > -20
     for (const h of w.cistern.holes) if (x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1) open = false
     if (open) {
@@ -292,6 +346,7 @@ export class Walker {
     let ix = input.fwd, iz = input.right
     const len = Math.hypot(ix, iz)
     if (len > 1) (ix /= len), (iz /= len)
+    if (this.mode !== 'walk') return this.holding(input, dt, w)
     const inside = w.pressurised
     const fly = this.flying
     let vh: number
@@ -313,9 +368,11 @@ export class Walker {
     } else {
       const speed = (input.slow ? (inside ? 1.2 : 1.6) : input.fast ? (inside ? 4.2 : 7.2) : inside ? 2.6 : 4.4) * Math.sqrt(this.size)
       const wx = (fwd.x * ix + right.x * iz) * speed, wz = (fwd.z * ix + right.z * iz) * speed
-      // boots grip: speed comes on in about a tenth of a second and goes off a little faster (never more than 40 m/s²);
-      // in the air you can still steer a little (the suit's thrusters, say)
-      const rate = this.grounded ? (len > 0 ? 9 : 12) : 1.4
+      // boots grip: speed comes on in about a tenth of a second and goes off a little faster (never more than 40 m/s²),
+      // but from a run over a runner's last two steps, about 0.75 m (suit.ts's stop); in the air you can still steer a
+      // little (the suit's thrusters, say)
+      if (len > 0) this.brake = Math.hypot(this.vel.x, this.vel.z) > 2.2 ? Math.max(5, Math.hypot(this.vel.x, this.vel.z) / 0.75) : 12
+      const rate = this.grounded ? (len > 0 ? 9 : this.brake) : 1.4
       let dx = (wx - this.vel.x) * ease(dt, rate), dz = (wz - this.vel.z) * ease(dt, rate)
       const dl = Math.hypot(dx, dz), lim = 40 * dt * Math.sqrt(this.size)
       if (dl > lim) (dx *= lim / dl), (dz *= lim / dl)
@@ -372,6 +429,7 @@ export class Walker {
     const under = this.under
     this.ground = gy
     const wasAir = !this.grounded
+    this.landV = 0
     if (fly) {
       if (p.y < gy) (p.y = gy), (this.vel.y = Math.max(this.vel.y, 0))
       if (p.y > gy + FLY_TOP) (p.y = gy + FLY_TOP), (this.vel.y = Math.min(this.vel.y, 0))
@@ -397,6 +455,7 @@ export class Walker {
         } else {
           if (wasAir && this.vel.y < -0.8) {
             this.dip = Math.min(0.22, -this.vel.y * 0.06)
+            this.landV = -this.vel.y
             if (this.slamming) (this.slamming = false), (this.dip = 0.3), this.onSlam(-this.vel.y)
             else this.onLand(-this.vel.y)
           }
@@ -408,6 +467,7 @@ export class Walker {
       }
     } else this.grounded = false
     this.on = this.grounded ? under : null
+    if (w.climb && !fly && z === 1 && this.reach(input, dt, w, wasAir)) return this.show(dt, w, input)
     if (this.flipRate > 0) {
       this.flip += this.flipRate * dt
       if (this.flip >= this.flipEnd || this.grounded) (this.flip = 0), (this.flipRate = 0)
@@ -422,7 +482,9 @@ export class Walker {
     this.lastY = p.y
 
     // the body turns to where you look in first person, to where you go in third
-    if (this.firstPerson) this.yaw = this.camYaw
+    if (this.playT > 0) this.yaw = this.playYaw
+    else if (this.runT > 0) this.yaw = Math.atan2(this.hold.nx, this.hold.nz)
+    else if (this.firstPerson) this.yaw = this.camYaw
     else if (fly) {
       // flying: facing the way you go once you're going, where you look while you hover
       const want = vh > 4 ? Math.atan2(-this.vel.x, -this.vel.z) : this.camYaw
@@ -448,8 +510,12 @@ export class Walker {
     this.kick += ((input.fast && vz > 5 && this.grounded ? 1 : 0) - this.kick) * ease(dt, 3)
     this.dip *= Math.exp(-dt * 7)
     this.exertion = THREE.MathUtils.clamp(this.exertion + (vh > 3 ? dt * 0.06 : vh > 0.5 ? dt * 0.01 : -dt * 0.05), 0, 1)
+    this.show(dt, w, input)
+  }
 
-    // the figure: where it's shown (steps smoothed), and its gait
+  // the figure: where it's shown (steps smoothed), and its gait
+  private show(dt: number, w: WalkWorld, input: WalkInput) {
+    const p = this.pos, z = this.size, gy = this.ground, inside = w.pressurised, vz = Math.hypot(this.vel.x, this.vel.z) / Math.sqrt(z)
     const d = this.drive, rz = Math.sqrt(z)
     d.dt = dt / rz
     d.pos.set(p.x, p.y + this.lagY, p.z).divideScalar(z)
@@ -458,13 +524,16 @@ export class Walker {
     d.grounded = this.grounded
     d.air = Math.max(0, p.y - gy) / z
     d.dip = this.dip
-    d.lowG = !inside && g < 4 // (the long stride is low gravity's: not on the Isles)
+    d.lowG = !inside && w.g < 4 // (the long stride is low gravity's: not on the Isles)
     d.sprint = input.fast && vz > 4
     d.look = Math.atan2(Math.sin(this.camYaw - this.yaw), Math.cos(this.camYaw - this.yaw))
     d.pitch = this.camPitch
     d.fly = this.flyT
     d.flyFast = this.flyFast
     d.aim = this.aim
+    d.act = this.act
+    d.actT = this.actT
+    d.anchor = this.anchored ? this.anchorAt : null
     this.suit.group.position.copy(d.pos)
     this.suit.group.rotation.set(0, this.yaw, 0)
     if (this.flyT > 0.001) {
@@ -486,6 +555,437 @@ export class Walker {
     this.suit.animate(d)
     this.suit.group.visible = true
     this.suit.shown = !this.firstPerson
+  }
+
+  // ---- free running (the Isles: w.climb)
+  // With ⇧ held you take hold of what's in front of you: an edge (a box's top, a ring wall's top with nothing over it,
+  // the rim of a level: a roof's eave, a deck's side, the lighthouse's gallery) or a wall's face (a ring's, a box's
+  // side). Running at a wall you run up it first, and at something low you vault it; with C held, walking off an edge
+  // you drop to hang from it. Hanging, A/D go along it (round a ring, to a box's corner), W climbs (a hop up a face; at
+  // the top, over onto what's there), S climbs down, C lets go and Space jumps off (with A, D or W, a leap to the next
+  // hold that way). A long drop, going on, lands in a roll. Each move is a clip (suit.ts: d.act), timed here.
+  mode: 'walk' | 'hang' | 'move' = 'walk'
+  private readonly hold = hold()
+  private readonly cand = hold()
+  private readonly tmp = hold()
+  private best = 0
+  private act = ''
+  private actT = 0
+  private anchored = false
+  private readonly anchorAt = new THREE.Vector3()
+  private runT = 0 // s left of a run up a wall
+  private cool = 0 // s before you'll take hold again, having let go
+  private rollT = 0
+  private landV = 0 // how fast you came down, this frame
+  private stillC = false // C held since it took you down to hang (it lets go once pressed again)
+  get rolling() {
+    return this.rollT > 0
+  }
+  private playT = 0 // s left of a clip played where you stand (perform)
+  private playRate = 1
+  private playYaw = 0
+  private lunge = 0
+  private lungeT = 0
+  /** A clip played where you stand, at `rate` times its speed, facing `yaw` and carried `lunge` m/s forward (back, if
+   * less than 0) for its first `lungeT` s: a strike, a parry, a dodge, a blow taken (isles/watch.ts). False if you're
+   * not on foot. */
+  perform(act: string, yaw: number, rate = 1, lunge = 0, lungeT = Infinity) {
+    if (this.mode !== 'walk' || this.flying || !this.grounded) return false
+    this.act = act
+    this.actT = 0
+    this.playT = clipDur(act) / rate
+    this.playRate = rate
+    this.playYaw = this.yaw = yaw
+    this.lunge = lunge
+    this.lungeT = lungeT
+    this.rollT = this.runT = 0
+    return true
+  }
+  /** The clip being performed, and how far into it (s of the clip). */
+  get playing() {
+    return this.playT > 0 ? this.act : ''
+  }
+  get playedT() {
+    return this.actT
+  }
+  private readonly mv = { t: 0, dur: 1, rate: 1, arc: 0, then: 'walk' as 'walk' | 'hang', go: 0, from: new THREE.Vector3(), to: new THREE.Vector3() }
+
+  // (let go of whatever you're holding, out of any move)
+  private loose() {
+    this.mode = 'walk'
+    this.act = ''
+    this.anchored = false
+    this.runT = this.rollT = this.playT = 0
+  }
+
+  // in walking: a roll going on, a run up a wall, something to take hold of or vault. True if you're now hanging or
+  // in a move.
+  private reach(input: WalkInput, dt: number, w: WalkWorld, wasAir: boolean) {
+    const p = this.pos, vh = Math.hypot(this.vel.x, this.vel.z), hip = this.suit.pelvis0
+    this.anchored = false
+    if (this.playT > 0) {
+      this.playT -= dt
+      this.actT += dt * this.playRate
+      const l = (this.lungeT -= dt) > 0 ? this.lunge : 0
+      this.vel.x = -Math.sin(this.yaw) * l
+      this.vel.z = -Math.cos(this.yaw) * l
+      if (this.playT <= 0) this.act = ''
+      return false
+    }
+    if (this.rollT > 0) {
+      // (on along the ground, whatever's pressed)
+      this.rollT -= dt
+      this.actT += dt * 1.4
+      this.vel.x = -Math.sin(this.yaw) * 4.2
+      this.vel.z = -Math.cos(this.yaw) * 4.2
+      if (this.rollT <= 0 || !this.grounded) this.act = ''
+      return false
+    }
+    if (this.grounded && wasAir && this.landV > 9 && vh > 1.5) {
+      this.act = 'roll'
+      this.actT = 0
+      this.rollT = (clipDur('roll') / 1.4) * 0.8
+      return false
+    }
+    if (this.runT > 0) {
+      // running up a wall: at the top of it, the edge if it's in reach, else the wall itself
+      this.runT -= dt
+      this.actT += dt
+      this.vel.x = this.vel.z = 0
+      if (this.find(w, 'edge', p.y + 1.4, p.y + 2.7) || (this.vel.y < 0.8 && this.find(w, 'face', p.y + 2.15 * hip))) return this.grab()
+      if (this.runT <= 0 || this.grounded) (this.runT = 0), (this.act = '')
+      return false
+    }
+    this.act = ''
+    this.cool -= dt
+    if (this.grounded && input.slow && vh > 0.3 && this.cool <= 0 && this.dropTo(w)) return true
+    if (!input.fast || this.cool > 0) return false
+    if (!this.grounded && this.vel.y < 3 && this.find(w, 'edge', p.y + 1.5, p.y + 2.6)) return this.grab()
+    if (this.grounded && vh > 2 && (input.fwd !== 0 || input.right !== 0)) {
+      if (this.find(w, 'low', p.y + 0.35, p.y + 1.4)) {
+        const c = this.cand, deep = c.round ? 2 * (c.ring?.w ?? 0.1) : c.nx ? c.x1 - c.x0 : c.z1 - c.z0
+        const tx = c.x - c.nx * (deep + 0.7), tz = c.z - c.nz * (deep + 0.7), g = this.groundAt(tx, c.top + 0.2, tz, w)
+        if (deep < 1.6 && Number.isFinite(g)) {
+          // (over a drop, you land level and fall from there)
+          const ty = g < p.y - 0.8 ? p.y : g
+          this.yaw = Math.atan2(c.nx, c.nz)
+          this.go('vault', _t.set(tx, ty, tz), Math.max(0.45, (c.d + deep + 0.7) / Math.max(vh, 3.5)), 'walk', false, c.top + 0.25 - Math.max(p.y, ty))
+          this.mv.go = vh
+          return true
+        }
+      }
+      if (this.find(w, 'face', p.y + 2.15 * hip) && this.cand.top > p.y + 2.2 && this.cand.d < R + 0.2) {
+        // a run up the wall: two or three steps up it, about two metres
+        Object.assign(this.hold, this.cand)
+        this.vel.set(0, 5.4, 0)
+        this.grounded = false
+        this.runT = 0.9
+        this.act = 'wallrun'
+        this.actT = 0
+        this.yaw = Math.atan2(this.hold.nx, this.hold.nz)
+      }
+    }
+    return false
+  }
+
+  // C held, walking off an edge: down to hang from it (the clip steps off, turns round and takes hold)
+  private dropTo(w: WalkWorld) {
+    const p = this.pos, v = Math.hypot(this.vel.x, this.vel.z), fx = this.vel.x / v, fz = this.vel.z / v, x = p.x, z = p.z, yaw = this.yaw
+    // (looked for from just out past you, facing back)
+    p.x += fx * 0.6
+    p.z += fz * 0.6
+    this.yaw = Math.atan2(fx, fz)
+    const ok = this.find(w, 'edge', p.y - 0.5, p.y + 0.15) && this.groundAt(p.x, this.cand.top - 0.1, p.z, w) < this.cand.top - 1.8
+    p.x = x
+    p.z = z
+    this.yaw = yaw
+    if (!ok) return false
+    const h = Object.assign(this.hold, this.cand), hip = this.suit.pelvis0, e = clipEnd('drop', _d)
+    this.yaw = Math.atan2(-h.nx, -h.nz)
+    this.go('drop', this.at(h, _t, h.top - GRIP * hip), clipDur('drop') / 1.3, 'hang', true)
+    // (played facing out, it ends turned round to the wall: held so that its end is where you'll hang)
+    const c = Math.cos(this.yaw), sn = Math.sin(this.yaw)
+    this.anchorAt.set(_t.x - (e.x * c + e.z * sn) * hip, _t.y, _t.z - (-e.x * sn + e.z * c) * hip)
+    this.stillC = true
+    return true
+  }
+
+  // Space with A, D or W, hanging: a leap to the next hold that way (along, or an edge over you), if there's one
+  private leap(w: WalkWorld, input: WalkInput) {
+    const p = this.pos, h = this.hold, hip = this.suit.pelvis0, hands = p.y + GRIP * hip, x = p.x, z = p.z
+    const side = Math.abs(input.right) > 0.3 ? Math.sign(input.right) : 0, rx = h.nz * side, rz = -h.nx * side
+    // (looked for from out from the wall, 1.5 m that way)
+    p.x += h.nx * 0.45 + rx * 1.5
+    p.z += h.nz * 0.45 + rz * 1.5
+    const edge = side ? this.find(w, 'edge', hands - 1, hands + 0.9) : this.find(w, 'edge', hands + 0.3, hands + 1.7)
+    const ok = edge || (side && this.find(w, 'face', hands))
+    p.x = x
+    p.z = z
+    const c = this.cand
+    if (!ok || (side && Math.abs((c.x - h.x) * rx + (c.z - h.z) * rz) < 0.7)) return false
+    const y = edge ? c.top - GRIP * hip : Math.min(p.y, c.top - GRIP * hip)
+    Object.assign(h, c)
+    this.go(side ? (side > 0 ? 'hop_r' : 'hop_l') : 'leap', this.at(h, _t, y), side ? 0.85 : 0.75, 'hang', false, 0.12)
+    return true
+  }
+
+  // take hold of this.cand: an edge (hands on it) or a face (where you are on it), over a fifth of a second
+  private grab() {
+    const h = Object.assign(this.hold, this.cand), p = this.pos, hip = this.suit.pelvis0
+    const edge = p.y + GRIP * hip > h.top - 0.3
+    const y = edge ? h.top - GRIP * hip : p.y
+    this.runT = 0
+    this.vel.set(0, 0, 0)
+    this.yaw = Math.atan2(h.nx, h.nz)
+    this.go(h.free ? 'hang' : 'brace', this.at(h, _t, y), 0.2, 'hang', false)
+    return true
+  }
+
+  // where you hang from h (its point now), your feet at y
+  private at(h: Hold, out: THREE.Vector3, y: number) {
+    const o = (h.free ? -0.07 : BRACE) * this.suit.pelvis0
+    return out.set(h.x + h.nx * o, y, h.z + h.nz * o)
+  }
+
+  // a move: to `to` over `dur` s (an arc of `arc` m over the line), its clip played through, then hanging or walking.
+  // Anchored, the clip moves the body from where you are now.
+  private go(act: string, to: THREE.Vector3, dur: number, then: 'walk' | 'hang', anchored: boolean, arc = 0) {
+    const m = this.mv
+    m.from.copy(this.pos)
+    m.to.copy(to)
+    m.t = 0
+    m.dur = dur
+    m.rate = clipDur(act) / dur
+    m.arc = Math.max(0, arc)
+    m.then = then
+    m.go = 0
+    this.mode = 'move'
+    this.act = act
+    this.actT = 0
+    this.anchored = anchored
+    this.anchorAt.copy(this.pos)
+    this.lagY = 0
+  }
+
+  // hanging, or in a move
+  private holding(input: WalkInput, dt: number, w: WalkWorld) {
+    const p = this.pos, h = this.hold, hip = this.suit.pelvis0
+    this.grounded = false
+    this.lagY = 0
+    this.vel.set(0, 0, 0)
+    if (this.mode === 'move') {
+      const m = this.mv
+      m.t += dt
+      const u = Math.min(1, m.t / m.dur), e = u * u * (3 - 2 * u)
+      p.lerpVectors(m.from, m.to, m.arc ? u : e)
+      p.y += m.arc * Math.sin(Math.PI * u)
+      this.actT += dt * m.rate
+      // (dropping to hang, the camera comes round with you to the wall)
+      if (this.act === 'drop') {
+        const want = Math.atan2(h.nx, h.nz)
+        this.camYaw += Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw)) * ease(dt, 3)
+      }
+      if (u >= 1) {
+        if (m.then === 'hang') (this.mode = 'hang'), (this.act = h.free ? 'hang' : 'brace'), (this.yaw = Math.atan2(h.nx, h.nz))
+        else {
+          this.mode = 'walk'
+          this.act = ''
+          this.vel.set(-Math.sin(this.yaw) * m.go, 0, -Math.cos(this.yaw) * m.go)
+        }
+        this.anchored = false
+        this.actT = 0
+      }
+      input.jump = false
+      return this.show(dt, w, input)
+    }
+    this.yaw = Math.atan2(h.nx, h.nz)
+    const hands = p.y + GRIP * hip, top = hands > h.top - 0.03
+    if (!input.slow) this.stillC = false
+    if (input.jump && (Math.abs(input.right) > 0.3 || input.fwd > 0.3) && this.leap(w, input)) {
+      input.jump = false
+      return this.show(dt, w, input)
+    }
+    if ((input.slow && !this.stillC) || input.jump) {
+      // C lets go; Space jumps off it, away
+      const off = input.jump
+      input.jump = false
+      this.mode = 'walk'
+      this.act = ''
+      this.air = COYOTE
+      this.cool = 0.5
+      this.vel.set(h.nx * (off ? 3.6 : 0.8), off ? 4.4 : 0, h.nz * (off ? 3.6 : 0.8))
+      if (off) this.yaw += Math.PI
+      return this.show(dt, w, input)
+    }
+    // A/D: along it, round a ring, to a box's corner, not through a doorway
+    const side = THREE.MathUtils.clamp(input.right, -1, 1), up = input.fwd
+    let name = h.free ? 'hang' : 'brace'
+    if (Math.abs(side) > 0.1) {
+      const v = 0.6 * side, rx = h.nz, rz = -h.nx, t = Object.assign(this.tmp, h)
+      place(t, p.x + rx * v * dt, p.z + rz * v * dt)
+      if (!t.ring || inWall(t.ring, t.x, hands - 1.2, t.z, 0.05)) {
+        Object.assign(h, t)
+        this.at(h, p, p.y)
+        name += side > 0 ? '_r' : '_l'
+        this.actT += (dt * Math.abs(v)) / Math.max(0.05, (Suit.moves?.clips[name]?.speed ?? 0.4) * hip)
+      }
+    } else this.actT += dt
+    if (name !== this.act) (this.act = name), (this.actT = 0)
+    if (up > 0.3) {
+      // W: over the top onto what's there; up to a rim over you; or a hop up the wall (on to the next one up it)
+      const ty = top ? this.standOn(w, h) : NaN, rim = top || h.free ? false : this.rimOver(w, hands)
+      if (Number.isFinite(ty)) {
+        const c = Math.cos(this.yaw), sn = Math.sin(this.yaw), e = clipEnd('climb', _d), o = h.free ? (BRACE + 0.07) * hip : 0
+        // (the climb starts from a braced hang: from a free one, the body's put out from the wall first)
+        _t.set(p.x + h.nx * o + (e.x * c + e.z * sn) * hip, ty, p.z + h.nz * o + (-e.x * sn + e.z * c) * hip)
+        this.go('climb', _t, clipDur('climb'), 'walk', true)
+        this.anchorAt.set(p.x + h.nx * o, p.y, p.z + h.nz * o)
+      } else if (rim) {
+        Object.assign(h, this.cand)
+        this.go('hop_up', this.at(h, _t, h.top - GRIP * hip), clipDur('hop_up') / 1.8, 'hang', true)
+      } else if (!h.free) {
+        // (a wall that goes on up from this one's top, a tower's next band: on to it)
+        if (h.ring && p.y + (GRIP + 0.74) * hip > h.top && w.rings)
+          for (const r of w.rings)
+            if (r !== h.ring && r.x === h.ring.x && r.z === h.ring.z && (r.y0 ?? -1e9) <= h.top + 0.1 && (r.y0 ?? -1e9) > h.top - 0.5 && (r.top ?? 0) > h.top && Math.abs(r.r + r.w - h.r) < 0.6) {
+              h.ring = r
+              h.r = r.r + r.w
+              h.top = r.top ?? 0
+              h.lo = r.y0 ?? -1e9
+              break
+            }
+        const y = Math.min(p.y + 0.74 * hip, h.top - GRIP * hip)
+        if (y > p.y + 0.1) this.go('hop_up', this.at(h, _t, y), clipDur('hop_up') / 1.8, 'hang', true)
+      }
+    } else if (up < -0.3) {
+      // S: down a hop; from under an overhang, down onto the wall under it; near the ground, let go
+      const y = p.y - 0.83 * hip, g = this.groundAt(p.x, p.y, p.z, w)
+      if (h.free && y > g + 0.3 && this.find(w, 'face', y + 2.15 * hip)) {
+        Object.assign(h, this.cand)
+        this.go('hop_down', this.at(h, _t, y), clipDur('hop_down') / 1.5, 'hang', true)
+      } else if (h.free || y < g + 0.3 || y < h.lo - 0.5) {
+        this.mode = 'walk'
+        this.act = ''
+        this.cool = 0.5
+        this.vel.set(h.nx * 0.5, 0, h.nz * 0.5)
+      } else this.go('hop_down', this.at(h, _t, y), clipDur('hop_down') / 1.5, 'hang', true)
+    }
+    return this.show(dt, w, input)
+  }
+
+  // something to take hold of in front of you (into this.cand, nearest first): an 'edge', its top between a and b; a
+  // 'face', a wall at hands' height a; something 'low' to vault, its top between a and b
+  private find(w: WalkWorld, kind: 'edge' | 'face' | 'low', a: number, b = a) {
+    const t = this.tmp
+    this.best = Infinity
+    t.lvl = null
+    if (w.rings)
+      for (const r of w.rings) {
+        if (r.top === undefined) continue
+        t.round = true
+        t.cx = r.x
+        t.cz = r.z
+        t.r = r.r + r.w
+        t.ring = r
+        t.top = r.top
+        t.lo = r.y0 ?? -1e9
+        t.free = false
+        this.test(w, kind, a, b)
+      }
+    t.ring = null
+    for (const bx of w.boxes) {
+      if (bx.on && !bx.on()) continue
+      t.round = false
+      t.x0 = bx.x0
+      t.x1 = bx.x1
+      t.z0 = bx.z0
+      t.z1 = bx.z1
+      t.top = bx.y1
+      t.lo = bx.y0
+      t.free = false
+      this.test(w, kind, a, b)
+    }
+    if (kind === 'edge' && w.levels)
+      for (const l of w.levels) {
+        if (l.bounce) continue
+        t.round = !!l.r
+        t.cx = l.cx
+        t.cz = l.cz
+        t.r = l.r ?? 0
+        t.x0 = l.x0
+        t.x1 = l.x1
+        t.z0 = l.z0
+        t.z1 = l.z1
+        t.top = t.lo = l.y
+        t.free = true
+        t.lvl = l
+        this.test(w, kind, a, b)
+      }
+    return this.best < Infinity
+  }
+  private test(w: WalkWorld, kind: 'edge' | 'face' | 'low', a: number, b: number) {
+    const t = this.tmp, p = this.pos
+    place(t, p.x, p.z)
+    // (outside it; a rim, under it too: a roof's eave over you)
+    if (t.d < (t.lvl ? -0.6 : 0.05) || t.d > R + (kind === 'edge' ? 0.55 : 0.3) || t.d >= this.best) return
+    if (t.nx * Math.sin(this.yaw) + t.nz * Math.cos(this.yaw) < 0.45) return // (in front of you)
+    if (kind !== 'low' && t.ring && t.nx * (p.x - t.cx) + t.nz * (p.z - t.cz) < 0) return // (a ring's inside: to vault out over only)
+    if (kind === 'face') {
+      if (t.lo > a - 1.5 || t.top < a - 0.3 || t.top - t.lo < 2) return
+    } else if (t.top < a || t.top > b) return
+    if (t.ring && !inWall(t.ring, t.x, Math.min(t.top, a) - 0.4, t.z, 0.05)) return // (a doorway)
+    if (kind === 'edge' && this.covered(w, t)) return
+    this.best = t.d
+    Object.assign(this.cand, t)
+  }
+  // is there something over an edge (a roof over a wall's top), so there's no hold on it?
+  private covered(w: WalkWorld, t: Hold) {
+    const x = t.x - t.nx * 0.35, z = t.z - t.nz * 0.35
+    if (w.levels)
+      for (const l of w.levels) {
+        if (l === t.lvl) continue
+        const y = levelAt(l, x, z)
+        if (y > t.top + 0.1 && y < t.top + 1.8) return true
+      }
+    if (w.ceils)
+      for (const c of w.ceils) {
+        const y = levelAt(c, x, z)
+        if (y > t.top && y < t.top + 1.8) return true
+      }
+    return false
+  }
+  // the height of what's over the edge to climb onto (NaN if nothing, or no room)
+  private standOn(w: WalkWorld, h: Hold) {
+    const x = h.x - h.nx * 0.4, z = h.z - h.nz * 0.4, y = this.groundAt(x, h.top + 0.6, z, w)
+    if (!(y > h.top - 1.2 && y < h.top + 1.0)) return NaN
+    if (w.ceils) for (const c of w.ceils) if (levelAt(c, x, z) < y + 1.9 && levelAt(c, x, z) > y) return NaN
+    return y
+  }
+  // a rim over you, out from the wall (a roof's eave, a gallery), that a hop up would take hold of: into this.cand
+  private rimOver(w: WalkWorld, hands: number) {
+    const p = this.pos, h = this.hold
+    if (!w.levels) return false
+    let best = Infinity
+    const t = this.tmp
+    for (const l of w.levels) {
+      if (l.bounce || l.y < hands - 0.2 || l.y > hands + 0.8) continue
+      t.round = !!l.r
+      t.cx = l.cx
+      t.cz = l.cz
+      t.r = l.r ?? 0
+      t.x0 = l.x0
+      t.x1 = l.x1
+      t.z0 = l.z0
+      t.z1 = l.z1
+      t.ring = null
+      t.lvl = l
+      t.top = t.lo = l.y
+      t.free = true
+      place(t, p.x + h.nx * 0.8, p.z + h.nz * 0.8) // (from out past you)
+      const out = (t.x - h.x) * h.nx + (t.z - h.z) * h.nz
+      if (t.d > 0.05 && out > -0.1 && out < 0.9 && Math.hypot(t.x - p.x, t.z - p.z) < 1 && l.y < best) (best = l.y), Object.assign(this.cand, t)
+    }
+    return best < Infinity
   }
 
   private push(b: Box) {
@@ -578,7 +1078,12 @@ export class Walker {
     if (s <= 2) {
       if (w.ring && inWall(w.ring, x, y, z, m)) return true
       if (w.rings) for (const r of w.rings) if (inWall(r, x, y, z, m)) return true
-      if (w.ceils) for (const c of w.ceils) if (y > levelAt(c, x, z) - 0.45) return true // (clear of the beams under it)
+      // (clear of the beams under a ceiling; over it, on a roof, it's open air)
+      if (w.ceils)
+        for (const c of w.ceils) {
+          const cy = levelAt(c, x, z)
+          if (y > cy - 0.45 && y < cy + 0.6) return true
+        }
     }
     // (the ground's only worth looking up near your feet's level: the camera's usually well over it)
     return y < this.pos.y + 1.2 * s && y < this.groundAt(x, y + s, z, w) + 0.25 * s

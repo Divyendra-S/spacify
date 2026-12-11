@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js'
 import { Person, type FolkModels, type FolkSpec } from '../city/folk'
 import type { Character } from '../people/cast'
-import { BARGE, BRIDGES, CAMP, CLOCK, DOCK, FAR, FARMI, HOUSEBOATS, HUB, KEEP, KEEPI, ORCHI, PADDOCK, FIRE, FOUNTAIN, FROST2, FROST_SQ, HAVEN, HAVEN_SQ, ICE, JETTY, LEDGE, LIGHTHOUSE, MARKET_SQ, PATHS, PLAZA, POND, SPRING, SQUARES, TENT, WINDMILL, discs, groundY, regionOf } from './shape'
+import { BARGE, BRIDGES, CAMP, CLOCK, DOCK, RING, FAR, FARMI, HOUSEBOATS, HUB, KEEP, KEEPI, ORCHI, PADDOCK, FIRE, FOUNTAIN, FROST2, FROST_SQ, HAVEN, HAVEN_SQ, ICE, JETTY, LEDGE, LIGHTHOUSE, MARKET_SQ, PATHS, PLAZA, POND, SPRING, SQUARES, TENT, WINDMILL, discs, groundY, regionOf } from './shape'
 import { ABOUT, CHAT, FLOATING, FLUNG, HELLO, LANDED, NIGHT, PAIRS, PLACE_NAME, TALKS, answer, type Place, type Topic } from './talk'
 
 // Who lives here, and who you can be (AGENTS.md "The Isles"): eight villagers made from Quaternius' figures (CC0; see
@@ -97,6 +97,11 @@ const PEOPLE: Spec[] = [
   { name: 'Signe', look: 'maid', hue: 4.3, home: toward(at(HAVEN_SQ, 2.95, 11.35), SQ), job: 'stall' },
   { name: 'Lute', look: 'ranger', hue: 4.0, home: toward(at(FOUNTAIN, 0.3, 7.0), at(FOUNTAIN, 0.3, 12)), job: 'music' },
   { name: 'Garrick', look: 'ranger', hue: 0.7, home: face(CLOCK.x + 1.5, CLOCK.z + CLOCK.w / 2 + 1.0, CLOCK.x + 1.5, CLOCK.z + 20), job: 'guard' },
+  // (the watch, in its colours: two round the ring road, one round the fountain, one on the way to the bridge; watch.ts)
+  { name: 'Brandt', look: 'ranger', hue: 0.7, job: 'patrol', beat: circle(HAVEN, RING, 14, 0.9), speed: 1.2 },
+  { name: 'Wren', look: 'huntress', hue: 0.7, job: 'patrol', beat: circle(HAVEN, RING, 14, 4.0).reverse(), speed: 1.35 },
+  { name: 'Hale', look: 'ranger', hue: 0.7, job: 'patrol', beat: circle(FOUNTAIN, 8.2, 8, 0.4), speed: 0.9, pause: 1.5 },
+  { name: 'Odo', look: 'huntress', hue: 0.7, home: face(HAVEN.x + 44, HAVEN.z - 10, HAVEN.x, HAVEN.z), job: 'guard' },
   { name: 'Isolde', look: 'huntress', hue: 2.0, home: face(DOCK.x - 5, DOCK.z + 1.5, DOCK.x + 10, DOCK.z), job: 'captain' },
   { name: 'Bo', look: 'peasant', hue: 1.2, job: 'haul', beat: [[DOCK.x - 10, DOCK.z - 1], [DOCK.x + 2, DOCK.z - 1.5]], speed: 1.1, pause: 2.5 },
   { name: 'Jory', look: 'farmer', hue: 3.6, job: 'haul', beat: [[DOCK.x + 2, DOCK.z + 1.5], [DOCK.x - 10, DOCK.z + 1]], speed: 1.1, pause: 3 },
@@ -150,7 +155,7 @@ const PEOPLE: Spec[] = [
 ]
 const JOB_NAME: Record<string, string> = { swim: 'swimming', fisher: 'fisher', miller: 'miller', keeper: 'lighthouse keeper', stall: 'stallholder', music: 'musician', lodge: 'keeps the lodge', bathe: 'in the hot spring', skate: 'skater', chop: 'woodcutter', lookout: 'weather-watcher', play: 'child', guard: 'guard', shepherd: 'shepherd', tinker: 'tinker', pick: 'fruit picker', patrol: 'on patrol', captain: 'harbour master', haul: 'dockhand', sweep: 'sweeper', read: 'reader', tavern: 'tavern keeper' }
 // who stays put at night (the rest gather: the village's fire, Frostpeak's, Haven's fountain)
-const STAY = new Set(['keeper', 'bathe', 'guard', 'lodge', 'skate'])
+const STAY = new Set(['keeper', 'bathe', 'guard', 'patrol', 'lodge', 'skate'])
 const GATHER: Record<Place, { x: number; z: number; r: number; dr: number }> = {
   home: { x: FIRE.x, z: FIRE.z, r: FIRE.r + 0.2, dr: 0.9 },
   frost: { x: FROST_SQ.x, z: FROST_SQ.z, r: 2.3, dr: 0 },
@@ -159,7 +164,7 @@ const GATHER: Record<Place, { x: number; z: number; r: number; dr: number }> = {
 }
 
 type State = 'walk' | 'wait' | 'talk' | 'fire' | 'beat' | 'chat'
-type Who = { p: Person; spec: Spec; job?: string; place: Place; state: State; t: number; route: number[]; ri: number; atFire: boolean; dance: number; greetT: number; bi: number; slot: number; with: Who | null; chatT: number; float: number; spin: number; from: THREE.Vector3 }
+type Who = { p: Person; spec: Spec; job?: string; place: Place; state: State; t: number; route: number[]; ri: number; atFire: boolean; dance: number; greetT: number; bi: number; slot: number; with: Who | null; chatT: number; float: number; spin: number; from: THREE.Vector3; go: { on: boolean; x: number; z: number; v: number; down: boolean } }
 type Talk = { a: Who; b: Who; lines: string[]; k: number; t: number }
 
 export class IsleFolk {
@@ -225,7 +230,7 @@ export class IsleFolk {
       this.group.add(p.suit.group)
       this.people.push(p)
       const st = spec.home ?? { x: spec.at![0], z: spec.at![1] }, place = spec.out ? 'home' : (regionOf(st.x, st.z).id as Place)
-      const w: Who = { p, spec, job: spec.job, place, state: spec.beat ? 'beat' : 'wait', t: 2 + Math.random() * 4, route: [], ri: 0, atFire: false, dance: 0, greetT: 0, bi: 1, slot: spec.out || STAY.has(spec.job ?? '') ? -1 : this.slots[place]++, with: null, chatT: 5 + Math.random() * 20, float: 0, spin: 0, from: new THREE.Vector3() }
+      const w: Who = { p, spec, job: spec.job, place, state: spec.beat ? 'beat' : 'wait', t: 2 + Math.random() * 4, route: [], ri: 0, atFire: false, dance: 0, greetT: 0, bi: 1, slot: spec.out || STAY.has(spec.job ?? '') ? -1 : this.slots[place]++, with: null, chatT: 5 + Math.random() * 20, float: 0, spin: 0, from: new THREE.Vector3(), go: { on: false, x: 0, z: 0, v: 0, down: false } }
       if (spec.home) {
         p.pos.set(spec.home.x, 0, spec.home.z)
         p.yaw = spec.home.yaw
@@ -279,6 +284,27 @@ export class IsleFolk {
     const where = w.spec.out ?? PLACE_NAME[w.place]
     return `${JOB_NAME[w.job ?? ''] ?? 'villager'} · ${where}`
   }
+  /** Someone's job ('guard', 'patrol', 'stall'…). */
+  job(p: Person) {
+    return this.who[this.people.indexOf(p)]?.job
+  }
+  /** The watch (watch.ts) takes one over: to (x, z) at v m/s (at 0, standing, facing it); off, back to what they did. */
+  steer(p: Person, on: boolean, x = 0, z = 0, v = 0) {
+    const w = this.who[this.people.indexOf(p)], g = w.go
+    if (on && !g.on && w.with) this.hush(w)
+    ;(g.on = on), (g.x = x), (g.z = z), (g.v = v)
+  }
+  /** The watch's: knocked out (they lie where they fell, the clip watch.ts gives them held), or up again. */
+  knock(p: Person, down: boolean) {
+    const w = this.who[this.people.indexOf(p)]
+    if (down && w.with) this.hush(w)
+    w.go.down = down
+    p.lookAt(0, 0, 0, false, 1)
+  }
+  /** A line over their head, now. */
+  shout(p: Person, line: string) {
+    this.say(p, line, true)
+  }
   /** Is a point in someone? (a bolt stops on them: spells.ts) */
   hit(q: THREE.Vector3) {
     for (const p of this.people) {
@@ -294,7 +320,7 @@ export class IsleFolk {
     let n = 0
     for (const w of this.who) {
       const p = w.p, dx = p.pos.x - c.x, dz = p.pos.z - c.z, d = Math.hypot(dx, p.pos.y + 1 - c.y, dz)
-      if (d > r) continue
+      if (d > r || w.go.down) continue
       const f = 1 - (d / r) * 0.6, h = Math.hypot(dx, dz) || 1
       this.launch(w)
       p.vel.set((dx / h) * power * f, up * f, (dz / h) * power * f)
@@ -308,7 +334,7 @@ export class IsleFolk {
   pull(c: THREE.Vector3, r: number, dt: number) {
     for (const w of this.who) {
       const p = w.p, dx = c.x - p.pos.x, dy = c.y - p.pos.y - 1, dz = c.z - p.pos.z, d = Math.hypot(dx, dy, dz), h = Math.hypot(dx, dz)
-      if (d > r || h < 0.01) continue
+      if (d > r || h < 0.01 || w.go.down) continue
       if (!p.air) this.launch(w), p.vel.set(0, 2, 0), this.say(p, pick(FLUNG))
       w.float = Math.max(w.float, 0.4)
       const a = (24 * dt) / d, s = (16 * dt) / h
@@ -500,9 +526,19 @@ export class IsleFolk {
         this.show(w, de, eye, fwd, dt)
         continue
       }
+      if (w.go.down) {
+        p.vel.set(0, 0, 0)
+        this.show(w, de, eye, fwd, dt)
+        continue
+      }
       const dxY = you.x - p.pos.x, dzY = you.z - p.pos.z, dY = Math.hypot(dxY, dzY), near = dY < 8 && Math.abs(you.y - p.pos.y) < 6
       let want = 0, hx = 0, hz = 0, face = NaN
-      if (w.state === 'walk' || (w.state === 'fire' && !w.atFire)) {
+      if (w.go.on) {
+        // (the watch has them: on to where it says, or there, facing it)
+        const dx = w.go.x - p.pos.x, dz = w.go.z - p.pos.z, d = Math.hypot(dx, dz)
+        if (w.go.v > 0 && d > 0.4) (want = w.go.v), (hx = dx / d), (hz = dz / d)
+        else if (d > 0.05) face = Math.atan2(-dx, -dz)
+      } else if (w.state === 'walk' || (w.state === 'fire' && !w.atFire)) {
         // along the route: to its next node; past its end (-1) to their place; (-2) to their place in the ring
         let gx: number, gz: number
         const n = w.route[w.ri]
@@ -545,7 +581,7 @@ export class IsleFolk {
         if (home) face = w.with ? Math.atan2(-(w.with.p.pos.x - p.pos.x), -(w.with.p.pos.z - p.pos.z)) : near && dY > 0.5 && dY < 5 ? Math.atan2(-dxY, -dzY) : home.yaw
       }
       // two who meet on the way stop and talk (near you, so you hear it); the pairs who keep a place talk now and then
-      if (dY < 30 && w.chatT <= 0 && !w.with && this.talks.length < 3) {
+      if (dY < 30 && w.chatT <= 0 && !w.with && !w.go.on && this.talks.length < 3) {
         const pair = w.spec.pair && this.who.find(o => o.p.name === w.spec.pair)
         if (pair && w.state === 'wait' && pair.state === 'wait' && !pair.with) this.startTalk(w, pair, pick(PAIRS[p.name] ?? TALKS[w.place]))
         else if (w.state === 'walk' && !w.spec.home)
@@ -605,7 +641,7 @@ export class IsleFolk {
       if (working && w.job === 'read' && !(near && dY < 2.5)) p.lookAt(p.pos.x - Math.sin(p.yaw) * 0.5, p.pos.y + 0.6, p.pos.z - Math.cos(p.yaw) * 0.5, true, dt)
       else if (w.with) p.lookAt(w.with.p.pos.x, w.with.p.pos.y + 1.5, w.with.p.pos.z, true, dt)
       else p.lookAt(you.x, you.y + 1.6, you.z, near && dY < 5, dt)
-      if (!p.spec.home && dY < 3.5 && w.greetT <= 0 && want > 0) {
+      if (!p.spec.home && dY < 3.5 && w.greetT <= 0 && want > 0 && !w.go.on) {
         w.greetT = 60
         if (Math.random() < 0.5) this.say(p, Math.random() < 0.3 && ABOUT[this.you] ? pick(ABOUT[this.you]) : Math.random() < 0.3 ? pick((this.night ? NIGHT : CHAT)[w.place]) : pick(HELLO))
       }

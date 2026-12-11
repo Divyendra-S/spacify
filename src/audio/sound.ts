@@ -11,6 +11,7 @@
 const MASTER = 0.5
 const TC = 0.08 // smoothing time constant for the continuous layers, seconds
 const CHIME = [1, 1.259921, 1.498307] // root, major third, fifth
+const BELL = [0.5, 0.05, 1, 0.1, 1.19, 0.05, 1.5, 0.035, 2, 0.03, 2.66, 0.015] // a bell's partials (hum, prime, minor third, fifth, octave…) and how loud
 const PAD = [110, 164.81, 220, 277.18, 329.63, 493.88] // A major add9, spread wide
 
 /** Clamp to 0..1; NaN becomes 0 (a NaN target would throw). */
@@ -225,6 +226,28 @@ class Sound {
     this.tone(t, 0.85, 'sawtooth', 70, 140, 0.05, 0.06, 650, 0.55) // the servo whirr, gliding up
     this.tone(t + 0.8, 0.2, 'sine', 70, 45, 0.18) // the clunk as it seats
     this.burst(t + 0.8, 0.12, 'lowpass', 400, 120, 0.7, 1)
+  }
+
+  /** A town's alarm bell: three strokes, each a bell's partials dying away. */
+  bell(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    for (let i = 0; i < 3; i++)
+      for (let k = 0; k < BELL.length; k += 2) this.tone(t + i * 0.6, 2.4 / (1 + k * 0.15), 'sine', 330 * BELL[k], 330 * BELL[k], BELL[k + 1], 0.003)
+  }
+
+  /** Steel on steel (a parry, a blocked blow). */
+  clang(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.9 + Math.random() * 0.2
+    this.burst(t, 0.06, 'highpass', 3000, 3000, 0.7, 0.5)
+    for (const [f, g] of [[1, 0.05], [2.76, 0.04], [5.4, 0.03], [8.93, 0.02]]) this.tone(t, 0.5 / Math.sqrt(f), 'sine', 760 * r * f, 760 * r * f, g, 0.002)
+  }
+
+  /** A blade through the air. */
+  swish(): void {
+    if (!this.ctx || this.muted) return
+    this.burst(this.ctx.currentTime, 0.22, 'bandpass', 600, 2400, 2.5, 0.35, 0.06)
   }
 
   warn(): void {

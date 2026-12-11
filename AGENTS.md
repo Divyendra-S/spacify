@@ -45,7 +45,8 @@ are 65 shader programs, and none compile after load. Check new work against thos
 - `src/terrain/`: the quadtree and the worker tiles; `scatter.ts`, the rocks on the ground; `boulders.ts`, the big ones.
 - `src/base/`: the Cistern, with its layout, meshes, colliders, doors and lift.
 - `src/people/`: the figure (`cast.ts`: the five models and their magic's colours; `suit.ts`: its shader, the gait and
-  the retargeting) and walking (`walker.ts`: moving, jumping, flying, the first- and third-person cameras).
+  the retargeting; `moves.ts`, the Isles' mocap clips) and walking (`walker.ts`: moving, jumping, flying, the first-
+  and third-person cameras). `scripts/moves.mjs` makes the clips' file.
 - The townsfolk and their jobs: `src/city/folk.ts` (the people, how they walk and what they say), `src/city/jobs.ts`
   (the jobs, their rings, wisps and targets, and the diamonds over heads), and the town's part of `game.ts` (E to talk,
   the objective line, the speech bubble).
@@ -66,7 +67,8 @@ are 65 shader programs, and none compile after load. Check new work against thos
   `flora.ts`, `water.ts`, `sky.ts`, `life.ts` (halos, the fire's flames, sky lanterns), `night.ts` (the hour: dusk and
   night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (who you can be, and the villagers;
   their models are `people/`), `talk.ts` (what they say, and answers to what you say), `regions.ts` (Frostpeak's,
-  Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic).
+  Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic),
+  `watch.ts` (Haven's guards: what they see of you, and what they do about it).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -275,14 +277,25 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
   leans and banks. Low gravity lengthens the stride. `dress()` gives our skeleton the model's proportions (each leg's
   own lengths and ankle height: the rig isn't symmetrical), and `retarget()` turns the model's bones to match ours
   every frame, its A-pose's limbs first turned to hang straight as ours do.
+- On the Isles the figures move by motion capture instead (`Suit.moves`, `moves.ts`; the gait is still what flies,
+  casts and waves). The clips are Mixamo's (`LICENSES/mixamo.txt`), sampled by `scripts/moves.mjs` from FBX files
+  that stay off the repo (`scripts/moves.json` names them, trims them and says which loop) into one file,
+  `src/isles/people/moves.bin` (about 0.75 MB): each bone's world turn per frame, in the figure's frame, as Int16.
+  `dress()` maps them onto a figure by their rest poses (its limbs straightened as for the gait). Standing, walking,
+  jogging, running and sprinting blend by speed, each played at the rate that keeps its feet from sliding (one phase
+  for all, from the left heel's strike: footsteps fall on the strikes); the jump's clip follows the jump's arc by how
+  fast you rise or fall, a long fall flails, a landing plays a clip (a hard one from high up), and letting go at a
+  run plays a run's stop (on whichever foot is ahead: the clip and its mirror), its feet held where they land. Our
+  leg IK goes on after, for slopes and steps (the ankles to the ground, the hips down to let the lower reach), and the
+  head, neck and chest turn to where you look. About 0.02 ms of JavaScript a figure.
 - Third person is the default, over the right shoulder, and pulled in by what it would go through (eased over a few
   frames; at once only if the camera's in something); V switches (remembered in `localStorage`). Only the pivot's
   offset from you is on a spring, never its place in the world: a spring on a moving point trails 2v/k (metres in a
   fall or at flying speed, and a little more or less each frame when frames come unevenly, so you judder on the
   screen). In first person the suit still casts its shadow.
-- Moving accelerates and stops on exponential curves; jumping has coyote time, a buffer and a short hop if you let go.
+- Moving accelerates and stops on exponential curves (from a run, over a runner's last steps, about 0.75 m); jumping has coyote time, a buffer and a short hop if you let go.
 - Besides the ground and the Cistern's floors, the walker stands on `levels` (a room's floor, furniture, a trampoline:
-  a rectangle or disc on the town's tilted plane; `bounce` throws you back up) and stops its head on `ceils`; the third
+  a rectangle or disc on the town's tilted plane, or a dome or cone of a roof; `bounce` throws you back up) and stops its head on `ceils`; the third
   person camera keeps 45 cm under a ceiling, clear of its beams. `rings` are round walls with doorways (`Ring`: a
   house's or a tower's, from `y0` to `top`), held against by you and the camera alike.
 - There are five figures (`cast.ts`), all Grab3D's (CC0, AI-assisted; `LICENSES/astronaut-grab3d.txt`,
@@ -361,9 +374,9 @@ rings light up at night. M opens the map (`atlas.ts`): every isle, you on it, an
 Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9. Until you first open it, a line at the start says where all this is. `main.ts` loads it instead of
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
-with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: E talks, boards the boat
-or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
-slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
+with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: ⇧ held runs free (climbs,
+hangs, vaults: see below); E talks, boards the boat or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
+slams; Z senses Haven's guards through walls (by a guard, a click strikes or takes them down, a right-click parries, Space jumps back); N night, R rain, T lets time pass (also buttons); M the map; K sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
   walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map per region (`REGIONS`: height,
@@ -428,7 +441,8 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   (`bakeGalaxy()`: its band, dust lanes and nebulae), hashed stars that twinkle, a falling star now and then, the moon
   with its maria and halo, and an aurora in the north (curtains raymarched in 14 slices). The ringed planet hangs in
   the sky by day too. The sky's reflection in the water is the same function. N eases to day or night over 4 s; T runs
-  a 240 s day (day, sunset, night, dawn). In the console, `isles.hour(k)` jumps to an hour.
+  a 240 s day (day, sunset, night, dawn). In the console, `isles.hour(k)` jumps to an hour, and
+  `isles.view(from, at)` holds the camera at a place looking at another (`isles.view()` lets go).
 - Rain (R: a 45 s shower): `setNight`'s `rain` greys every colour and dims the sun, `weather()` (`SKY_GLSL`) draws the
   overcast over the sky and its reflection, drops ring the lake, and `rain.ts` is 6000 streaks in a 34 m box wrapped
   round the eye (one draw, camera-relative, hidden indoors). A shower that clears by day leaves a double rainbow. At
@@ -437,7 +451,7 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   (CC0; `LICENSES/quaternius.txt`): a ranger (you, at first), a huntress, a villager, a farmer, an elder, a maid, a baker
   and a lass. Each is one skinned mesh of 18–32k triangles with one atlas (colour 2048×1024, the rest 1024×512),
   1.2–2.1 MB, made at the desk (an outfit, the head cut from a base body, eyes, brows, hair; the bones renamed to the
-  rig the gait drives), so `Suit.dress()` takes them as it takes the Grab3D ones. Tab goes through them (`ll-isle-char`);
+  rig the gait drives), so `Suit.dress()` takes them as it takes the Grab3D ones, and they all move by the clips. Tab goes through them (`ll-isle-char`);
   the villagers are clones of the same eight (`loadIsleFolk()`), told apart by hair, colours and `uHue`; what they say
   about you goes by which you are (`ABOUT`).
 - Seventy-two villagers (`folk.ts`, the town's `Person`s on the figures above), each of a region. Some keep a place and do
@@ -475,6 +489,42 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   throws, floats or drags in (`IsleFolk.throwAt`, `pull`) fly with their own gravity and tumble, say so (`FLUNG`,
   `FLOATING`, `LANDED` in `talk.ts`) and go back to what they were doing; out over the clouds, they're put back where
   they were thrown from. Its JavaScript is about 0.35 ms a frame in a storm of spells.
+- Free running (`WalkWorld.climb`, the walker's `reach()` and `holding()`): with ⇧ held you take hold of what's in
+  front of you, found among the colliders as they are (nothing placed by hand): an edge (a box's top, a ring wall's top
+  with nothing over it, a level's rim: a roof's eave, a deck's side, the lighthouse's gallery) or a face (a ring's or a
+  box's side, 2 m tall or more). Running at a face you run up it; at something low (a box, a ring wall, from inside
+  too) you vault it. With C held, walking off an edge drops you to hang from it (the camera comes round). Hanging, A/D
+  go along (round a ring, not through a doorway), W hops up a face (on up a tower's bands, up to a rim over you) or
+  climbs over onto what's at the top, S hops down, C lets go, Space jumps off; Space with A, D or W leaps to the next
+  hold that way (along, across a doorway or a gap, or an edge up to 1.7 m over your hands). Every move is a clip
+  (`d.act`), anchored where it began while the walker moves you (so the camera glides and the body follows the clip),
+  or carried by the walker with its own travel taken out (`still` in `moves.json`); a clip fading out keeps the
+  facing it had (the drop ends turned round to the wall). Roofs are levels shaped as they look (`Level.dome`, `cone`),
+  and box tops are ground. The lighthouse is climbed in about 20 s.
+- Falls hurt (`isles.ts`): landing faster than 11 m/s (about 9 m) costs 25 health per m/s over, so the lighthouse's
+  gallery kills; going on as you land, you roll (13.5 m/s), and deep water takes all of it; not after flying, and a
+  giant's or a pixie's by their size. Hurt, the screen's edge reddens (`#hurt`) and you heal after 3 s; at none you wake
+  where you came into the region.
+- Haven's watch (`watch.ts`): five guards in its colours (`folk.ts`' 'guard' and 'patrol' jobs: two round the ring road,
+  one round the fountain, posts at the clock tower and on the way to the bridge; on duty at night too). Each has a
+  meter over the head (a DOM diamond, no program) that fills while they see you: by how near and how much in front
+  of them you are, how you move (standing, or going carefully with C, little; running more; climbing, hanging and
+  flying most, and heard close by), less by night and in rain; a wall (a ring or a box, tested ten times a second)
+  hides you, and so do two villagers within 2 m, or a stallholder (you're a customer). Half full they come to look
+  (`IsleFolk.steer`); full they run at you shouting, the guards who can see them join in, the bell rings
+  (`sound.bell`) and Haven's notoriety goes up a star (they see you sooner; a star wears off every 90 s unseen); close,
+  they fight. Lost, they search where they lost you for 6 s, then go back. Woken (after a beating or a fall), they
+  don't see you for 8 s. Z shows them all, through walls, for 5 s (then a wait of 15).
+- Fights (`watch.ts`, the walker's `perform()`: a clip played where you stand): a click by a guard who hasn't seen you
+  (or has their back to you) is a silent takedown with a hidden blade (two side by side at once; in the air over one,
+  as you land); otherwise a blow of your sword (it's out only in a fight). Swords are one `Kit` mesh (the village's
+  material, no new program), a copy hung from each guard's right hand bone and yours (`grip()`: across the palm, from
+  the finger bones). The nearest guard comes in to fight (two at three stars), the rest hold off; each blow's clip has
+  the moment it lands (`BLOW`): the meter flashes white before a light one (a right-click then parries it and they reel:
+  one blow and they're down) and orange before a heavy one (it can't be parried: Space jumps back from it). Three blows
+  put a guard down; they may block one. The fallen lie where they fell (`IsleFolk.knock`) till the watch resets (you
+  leave Haven, or wake), and a guard who sees one raises the alarm and searches there. Loud spells in Haven bring the
+  whole watch at three stars (`spells.onCast`); time stopped stops them, and a pixie is hard to see.
 - The Observatory can be walked into: a star-chart dome inside (`S.chart`), a desk, a globe, books, and the telescope
   through the slit. E at its eyepiece looks through it (the camera leaves for the dome's top, the field narrows, a
   `#scope` vignette): the ringed planet by day, and at night A/D swaps to the moon (the exposure stopped down).

@@ -68,7 +68,8 @@ are 65 shader programs, and none compile after load. Check new work against thos
   night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (who you can be, and the villagers;
   their models are `people/`), `talk.ts` (what they say, and answers to what you say), `regions.ts` (Frostpeak's,
   Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic),
-  `watch.ts` (Haven's guards: what they see of you, and what they do about it).
+  `watch.ts` (Haven's guards: what they see of you, and what they do about it), `heist.ts` (Haven's heist: the key,
+  the shard, purses, and the village built up with them).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -375,7 +376,7 @@ Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9.
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
 with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: ⇧ held runs free (climbs,
-hangs, vaults: see below); E talks, boards the boat or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
+hangs, vaults: see below); E talks, takes, builds, boards the boat or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
 slams; Z senses Haven's guards through walls (by a guard, a click strikes or takes them down, a right-click parries, Space jumps back); N night, R rain, T lets time pass (also buttons); M the map; K sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
@@ -500,7 +501,8 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   (`d.act`), anchored where it began while the walker moves you (so the camera glides and the body follows the clip),
   or carried by the walker with its own travel taken out (`still` in `moves.json`); a clip fading out keeps the
   facing it had (the drop ends turned round to the wall). Roofs are levels shaped as they look (`Level.dome`, `cone`),
-  and box tops are ground. The lighthouse is climbed in about 20 s.
+  and box tops are ground (come down on one within 0.4 m of its top and you're stood on it, not shoved off its
+  side). The lighthouse is climbed in about 20 s, and so is Haven's clock tower, into its belfry.
 - Falls hurt (`isles.ts`): landing faster than 11 m/s (about 9 m) costs 25 health per m/s over, so the lighthouse's
   gallery kills; going on as you land, you roll (13.5 m/s), and deep water takes all of it; not after flying, and a
   giant's or a pixie's by their size. Hurt, the screen's edge reddens (`#hurt`) and you heal after 3 s; at none you wake
@@ -525,6 +527,17 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   put a guard down; they may block one. The fallen lie where they fell (`IsleFolk.knock`) till the watch resets (you
   leave Haven, or wake), and a guard who sees one raises the alarm and searches there. Loud spells in Haven bring the
   whole watch at three stars (`spells.onCast`); time stopped stops them, and a pixie is hard to see.
+- Haven's heist (`heist.ts`; saved in `localStorage` `ll-isle-heist`): E at the village's shrine tells it (the
+  skystone stolen and broken in three). Lift the belfry's key from Brandt, captain of the watch (E from behind him
+  unseen, or off him once he's down: `Watch.canLift`), climb the clock tower into its belfry (its colliders leave it
+  open between four posts) and take the shard: the bell, and the whole watch after you (`Watch.uproar()`). Too heavy
+  to fly with, and the map won't take you while a guard chases you (`Watch.chased`); beaten or fallen into the
+  clouds, it's back in the belfry. Home, E at the shrine sets it there (it floats by the star) and pays 50 coins.
+  Purses lie on Haven's stalls' counters and its houses' tables (`PURSES`, pushed where those are built): taken
+  where a guard sees, the alarm (`Watch.theft`); lost if you're beaten, banked as you come home (and they're back).
+  Coins build the village up at plots with a sign: a watchtower by the square (40), gates at its three bridges (60),
+  made at load and shown when built, their colliders boxes switched on (`Box.on`). All on the isles' material: no
+  new programs. The objective and the coins are the `#objective` line.
 - The Observatory can be walked into: a star-chart dome inside (`S.chart`), a desk, a globe, books, and the telescope
   through the slit. E at its eyepiece looks through it (the camera leaves for the dome's top, the field narrows, a
   `#scope` vignette): the ringed planet by day, and at night A/D swaps to the moon (the exposure stopped down).
@@ -537,7 +550,7 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   the fountain by night.
 - At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room, every spell:
   60–98 draws, 2.9–4.5M triangles, 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
-  plaza 57–89 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
+  plaza 57–95 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
 pass (the frame, its mirror, both cascades): 111–116 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
   so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
 

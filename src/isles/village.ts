@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { Level, Ring } from '../people/walker'
 import { IN, Kit, S } from './land'
 import { PLANET } from './night'
-import { BIGTREE, BRIDGES, FAR, FIELD, FIRE, HOUSES, JETTY, ORRERY, REGIONS, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, regionOf, rng, type House } from './shape'
+import { HAVEN, PURSES, BIGTREE, BRIDGES, FAR, FIELD, FIRE, HOUSES, JETTY, ORRERY, REGIONS, SCOPE, STARS, LIGHTHOUSE, LOOKOUT, MAPPED, MARKET, MARKET_SQ, MILL, PATHS, PLAZA, POND, SHRINE, STONES, TENT, TOWNS, TREE, WINDMILL, deckAt, discs, groundY, inIsle, mainTop, noise, regionOf, rng, type House } from './shape'
 import { buildRegions } from './regions'
 
 // The village on the main isle (AGENTS.md "The Isles"): round houses of cream plaster, dug into the hillsides, under
@@ -422,6 +422,7 @@ export function buildVillage() {
     put(new THREE.PlaneGeometry(0.7, 0.48), wallM(ab, R - 0.185, 1.55), S.paint, [r(), 0, 0])
     // the table and two stools
     const at2 = -Math.PI / 2 - 0.15, dt = R - 1.3, tc = at(at2, dt)
+    if (Math.hypot(h.x - HAVEN.x, h.z - HAVEN.z) < 160) PURSES.push(P(Math.cos(at2) * dt - 0.2, 0.77, Math.sin(at2) * dt - 0.15)) // (a purse on it)
     put(new THREE.CylinderGeometry(0.48, 0.48, 0.05, 20), M(Math.cos(at2) * dt, 0.74, Math.sin(at2) * dt), S.wood, WOOD)
     put(new THREE.CylinderGeometry(0.06, 0.08, 0.7, 8), M(Math.cos(at2) * dt, 0.37, Math.sin(at2) * dt), S.wood, WOOD)
     put(new THREE.CylinderGeometry(0.3, 0.32, 0.04, 14), M(Math.cos(at2) * dt, 0.02, Math.sin(at2) * dt), S.wood, WOOD)

@@ -27,6 +27,7 @@ import { buildRain } from './rain'
 import { makeAtlas } from './atlas'
 import { Spells } from './spells'
 import { Watch } from './watch'
+import { Heist } from './heist'
 import type { Topic } from './talk'
 
 // The Isles (AGENTS.md "The Isles"): `?isles` in the URL. A village on a rock afloat over a sea of cloud, an hour
@@ -204,7 +205,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   document.body.appendChild(bar)
   const kbd = (s: string) => `<kbd>${s}</kbd>`
-  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below (by a guard: strike, or a takedown) &nbsp;right-click: parry &nbsp;${kbd('1')}–${kbd('9')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
+  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, take, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below (by a guard: strike, or a takedown) &nbsp;right-click: parry &nbsp;${kbd('1')}–${kbd('9')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
   $('loading').classList.add('gone')
   const pause = $('pause')
   const controls = new Controls(renderer.domElement)
@@ -248,6 +249,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     if (hp > 0) return
     hp = 100
     hurtK = 0
+    heist.lose()
     start()
     watch.reset()
     flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1600, easing: 'ease-out' })
@@ -271,6 +273,13 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   sword.add(new THREE.SphereGeometry(0.026, 6, 4), new THREE.Matrix4().makeTranslation(0, -0.11, 0), S.iron, 0x8a6a34)
   const swordGeo = sword.mesh(solid).geometry
   watch.arm(() => new THREE.Mesh(swordGeo, solid))
+  // Haven's heist: the key, the shard, purses, and the village built up with them (heist.ts)
+  const heist = new Heist(folk, watch, boxes, solid)
+  heist.onSay = (s, t) => spells.say(s, t)
+  root.add(heist.home, heist.haven)
+  castShadows(heist.home), castShadows(heist.haven)
+  own[0].push(heist.home)
+  own[REGIONS.findIndex(r => r.id === 'haven')].push(heist.haven)
   walker.onJump = () => sound.jump()
 
   // ---- the boat: E by it gets you in (you stand in it; W/S row, A/D turn), E again puts you ashore
@@ -398,6 +407,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   spells.onFlash = k => flash.animate([{ opacity: k }, { opacity: 0 }], { duration: 350, easing: 'ease-out' })
   // ---- the map, and travel: to a stop, out of the boat and off the telescope, the screen flashing
   const atlas = makeAtlas(s => {
+    if (heist.carrying && watch.chased) return tell('Not while the watch is after you: lose them first.')
     if (rowing.aboard) rowing.aboard = false
     if (scope.on) scopeKey()
     if (walker.flying) walker.toggleFly()
@@ -428,7 +438,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       if (scope.on) scopeKey()
       else if (rowing.aboard || nearBoat()) boatKey()
       else if (nearScope()) scopeKey()
-      else {
+      else if (!heist.use(walker)) {
         const p = folk.nearest(walker.pos, fwdFlat.set(-Math.sin(walker.camYaw), 0, -Math.cos(walker.camYaw)))
         if (p) openTalk(p)
       }
@@ -455,7 +465,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
   })
   const perf = new Perf(renderer)
-  Object.assign(window, { renderer, scene, walker, perf, quality, spells, isles: { land, village, flora, water, lake: water.lake, sky, life, lamps, groundY, folk, watch, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()), view: (from?: number[], at?: number[]) => void (held = from && at ? [new THREE.Vector3(...from), new THREE.Vector3(...at)] : null) } })
+  Object.assign(window, { renderer, scene, walker, perf, quality, spells, isles: { land, village, flora, water, lake: water.lake, sky, life, lamps, groundY, folk, watch, heist, fireworks, toggleNight: () => act('KeyN'), rain: () => act('KeyR'), cycle: () => act('KeyT'), scope: () => scopeKey(), fish: () => fishKey(), hour: (h: number) => ((cycle = false), (nightTo = nightK = h), labels()), view: (from?: number[], at?: number[]) => void (held = from && at ? [new THREE.Vector3(...from), new THREE.Vector3(...at)] : null) } })
 
   // ---- the frame
   const look = { x: 0, y: 0 }
@@ -547,6 +557,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     else if (!inTower && towerEye) (walker.firstPerson = false), (towerEye = false)
     // off the edge and into the clouds: back where you came in
     if (walker.pos.y < -70) {
+      heist.lose()
       start()
       flash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 1600, easing: 'ease-out' })
     }
@@ -703,6 +714,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // the people
     folk.update(wdt, walker.pos, camWorld, fwd, nightK > 0.6)
     watch.update(wdt, walker, walkInput.slow, nightK, rainK, camera, camWorld)
+    heist.update(dt, walker, here === REGIONS[0], wtime)
     // the fire: its light flickering, its embers going up
     flick = 0.82 + 0.1 * Math.sin(wtime * 13.7) * Math.sin(wtime * 7.3 + 1) + 0.08 * Math.sin(wtime * 23.1)
     for (emberN += wdt * 22; emberN >= 1; emberN--) {
@@ -888,6 +900,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       : nearBoat() ? (canFish() ? '<kbd>E</kbd> get in the boat &nbsp;<kbd>Q</kbd> cast a line' : '<kbd>E</kbd> get in the boat')
       : nearScope() ? '<kbd>E</kbd> look through the telescope'
       : canFish() ? '<kbd>Q</kbd> cast a line'
+      : heist.prompt ? heist.prompt
       : folk.nearest(walker.pos, fwdFlat.set(-Math.sin(walker.camYaw), 0, -Math.cos(walker.camYaw))) ? '<kbd>E</kbd> talk'
       : ''
     if (sayNow !== promptOn) (prompt.innerHTML = sayNow), (promptOn = sayNow)

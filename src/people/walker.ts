@@ -992,7 +992,8 @@ export class Walker {
     const r = R * this.size
     const p = this.pos
     if (b.on && !b.on()) return
-    if (p.y + 1.8 * this.size < b.y0 || p.y > b.y1) return
+    // (where box tops are ground: within a step of its top, coming down on it, you're stood on it, not shoved off)
+    if (p.y + 1.8 * this.size < b.y0 || p.y > b.y1 - (this.world?.climb ? 0.4 : 0)) return
     const cx = THREE.MathUtils.clamp(p.x, b.x0, b.x1), cz = THREE.MathUtils.clamp(p.z, b.z0, b.z1)
     let ex = p.x - cx, ez = p.z - cz
     const d2 = ex * ex + ez * ez

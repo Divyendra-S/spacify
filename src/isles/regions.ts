@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { Kit, S } from './land'
-import { BARGE, BELL, BOARDWALKS, CAIRN, CAMP, CAMPI, CLOCK, DOCK, FAR, FARMI, KEEP, KEEPI, ORCHI, PADDOCK, FOUNTAIN, FROST, FROST2, FROST3, FROST_SQ, HAVEN, HAVEN2, HAVEN_SQ, HALO, HIGH_BOARD, HOUSEBOATS, HOUSES, HUB, ICE, ISLETS, LAKE, LAKE_W, LEDGE, OUTFLOW, RING, SKIES, SPOUT, SPRING, BOAT_Y, WALK_HALF, WALK_Y, boxes, discs, groundY, inIsle, noise, pathDist, rimAt, rng, skyLip, smooth } from './shape'
+import { PURSES, BARGE, BELL, BOARDWALKS, CAIRN, CAMP, CAMPI, CLOCK, DOCK, FAR, FARMI, KEEP, KEEPI, ORCHI, PADDOCK, FOUNTAIN, FROST, FROST2, FROST3, FROST_SQ, HAVEN, HAVEN2, HAVEN_SQ, HALO, HIGH_BOARD, HOUSEBOATS, HOUSES, HUB, ICE, ISLETS, LAKE, LAKE_W, LEDGE, OUTFLOW, RING, SKIES, SPOUT, SPRING, BOAT_Y, WALK_HALF, WALK_Y, boxes, discs, groundY, inIsle, regionOf, noise, pathDist, rimAt, rng, skyLip, smooth } from './shape'
 import { M, hullGeometry, type Tools } from './village'
 
 // The far regions' things (AGENTS.md "The Isles"), built with the village's tools (village.ts hands them over), each
@@ -83,6 +83,7 @@ export function buildRegions(t: Tools) {
     }
     const c = P(0, 0.45, -0.55)
     add(box, M(c.x, c.y, c.z, ry, 2.2, 0.9, 0.7), S.wood, WOOD)
+    if (regionOf(x, z).id === 'haven') PURSES.push(P(0.75, 0.9, -0.45)) // (the day's takings, on its counter)
     for (let g = 0; g < 9; g++) {
       const q = P(-0.85 + (g % 5) * 0.42, 0.98, -0.55 + (g < 5 ? -0.12 : 0.15))
       if (r() < 0.5) add(new THREE.SphereGeometry(0.11, 8, 6), M(q.x, q.y, q.z), S.plaster, GOODS[(i * 3 + g) % GOODS.length])
@@ -262,7 +263,13 @@ export function buildRegions(t: Tools) {
     add(box, M(x, y + 1.1, z + w / 2 + 0.16, 0, 1.2, 2.2, 0.1), S.wood, [0.42, 0.24, 0.16])
     add(new THREE.OctahedronGeometry(0.1, 0), M(x, y + 2.55, z + w / 2 + 0.3, 0, 1.2, 1.8, 0.4), S.glow, [4.6, 3.2, 1.65])
     t.lamp(V(x, y + 2.5, z + w / 2 + 0.6), LANTERN, 1.6, 6, 0.6)
-    boxes.push({ x0: x - w / 2 - 0.2, x1: x + w / 2 + 0.2, y0: y - 1, y1: y + h + 6, z0: z - w / 2 - 0.2, z1: z + w / 2 + 0.2 })
+    // (its colliders: the shaft up to the belfry's floor, its four posts, the bell, the roof over them (from above a
+    // jump's reach in there): the belfry can be climbed into, where Haven keeps its shard (heist.ts))
+    const e = w / 2 + 0.2, bx = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number) => boxes.push({ x0, x1, y0, y1, z0, z1 })
+    bx(x - e, x + e, z - e, z + e, y - 1, y + h - 2.35)
+    bx(x - e, x + e, z - e, z + e, y + h + 1.2, y + h + 5.4)
+    for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) bx(x + (dx * w) / 2.4 - 0.25, x + (dx * w) / 2.4 + 0.25, z + (dz * w) / 2.4 - 0.25, z + (dz * w) / 2.4 + 0.25, y + h - 2.4, y + h + 1.2)
+    discs.push({ x, z, r: 0.72, y0: y + h - 1.65, y1: y + h - 0.35 })
   }
   // stalls on the plaza's south side, benches round it, lantern posts round its edge with bunting between
   stall(HAVEN_SQ.x + Math.cos(1.2) * 10, HAVEN_SQ.z + Math.sin(1.2) * 10, Math.PI / 2 - 1.2 + Math.PI, 0)

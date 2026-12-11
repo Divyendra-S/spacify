@@ -196,13 +196,29 @@ export class Watch {
     return true
   }
 
-  /** A spell cast (its number in spells.ts's bar): the loud ones bring the whole watch. */
-  uproar(i: number) {
-    if (!this.here || !LOUD.has(i) || !this.you) return
+  /** A spell cast (its number in spells.ts's bar): the loud ones bring the whole watch. With none, the whole watch. */
+  uproar(i = -1) {
+    if (!this.here || (i >= 0 && !LOUD.has(i)) || !this.you) return
     const P = this.you.pos
     if (this.notoriety < 3) sound.bell()
     this.notoriety = 3
     for (const g of this.guards) if (!g.down) (g.state = CHASE), (g.k = 1), (g.t = 0), (g.x = P.x), (g.z = P.z)
+  }
+
+  /** You took something: whoever sees you raises the alarm. */
+  theft() {
+    for (const g of this.guards) if (g.vis && g.state !== CHASE) this.alarm(g)
+  }
+  /** Whether you can lift what p carries: he's down, or unaware with his back to you, within reach. */
+  canLift(p: Person, P: THREE.Vector3) {
+    for (const g of this.guards)
+      if (g.p === p) return this.dist(g, P) < 1.8 && Math.abs(p.pos.y - P.y) < 1.5 && (g.down || (g.state !== CHASE && this.front(g, P) < -0.2))
+    return false
+  }
+  /** Is any of them after you? */
+  get chased() {
+    for (const g of this.guards) if (g.state === CHASE) return true
+    return false
   }
 
   /** Z: where they all are, for a few seconds (then a wait). */

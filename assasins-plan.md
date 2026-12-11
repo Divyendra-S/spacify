@@ -282,6 +282,17 @@ Step 1 comes first on purpose: if moving doesn't feel good, nothing built on it 
   - Left for step 4: takedowns from a hang and from a haycart or a crowd, carrying bodies to drop in the clouds or the
     lake, a lock-on camera, thrown knives and a smoke bomb, losing what you carry when you fall, and the civilians'
     rule (hurting them costs rewards: nothing is carried yet, so it waits for step 5's loot).
+- **Step 5, Haven's mission chain: the first heist is built (2026-12-11).** E at the village's shrine tells the
+  story (the skystone stolen and broken in three). Lift the belfry's key from Brandt, captain of Haven's watch (from
+  behind him, unseen, or off him once he's down), climb the clock tower into its belfry (now open between its four
+  posts) and take the shard: the bell rings and the whole watch comes. It's too heavy to fly with and the map won't
+  take you while they chase you, so you lose them first; beaten, or fallen into the clouds, it's back in the belfry.
+  Home, it goes on the shrine and the village pays 50 coins. Nineteen purses on Haven's stalls and tables: taken in a
+  guard's sight, the alarm; lost if you're beaten, banked when you're home. Coins build the village up: a watchtower
+  (40) and gates at the bridges (60) so far. 60 fps, 39 programs.
+  - Left for step 5: more missions in the chain (tail and eavesdrop for the patrol's gap, free a prisoner, sabotage
+    the airships' moorings), a captain who looks the part, carrying bodies, the civilians' rule now that there's loot
+    to lose, more to build (walls, lanterns, recruited guards) and better gear to buy (a quieter blade, a longer Sense).
 
 ## Open questions
 

@@ -230,6 +230,8 @@ HOUSES.push(
 )
 export const PLAZA = { x: 0, z: 2, r: 7.5 }
 export const SHRINE = { x: 0, z: 2 }
+/** Where Haven's purses lie (its stalls' counters, its houses' tables): filled as they're built. */
+export const PURSES: THREE.Vector3[] = []
 export const POND = { x: 30, z: 26, r: 12, y: 0 } // the lake (y: its water's level, set below)
 // the jetty: from the shore out into the lake, toward its middle (x, z: where it starts on the land)
 export const JETTY = { x: 20.6, z: 16.6, dx: Math.SQRT1_2, dz: Math.SQRT1_2, len: 7.5, half: 0.8 }

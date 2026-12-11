@@ -1,0 +1,43 @@
+src/isles/people/moves.bin: the Isles' figures' motion, made here 2026-12-11 from animations by Mixamo
+(https://www.mixamo.com, Adobe), downloaded with the project owner's Adobe account.
+
+Mixamo's animations may be used royalty free in personal, commercial and non-profit projects, games included, as part of
+the project. They may not be passed on as raw animation files. So the FBX files themselves are not in this repository:
+scripts/moves.mjs samples them (30 frames a second, each bone's turn and the hips' place, quantized to 16 bits) into
+moves.bin, which only the game reads.
+
+Each was exported from Mixamo on its X Bot character, without skin, at 30 fps (scripts/moves.json names them, our names
+on the left, and says which part of each is kept):
+
+  idle          Breathing Idle
+  walk          Standard Walk
+  jog           Unarmed Run Forward
+  run           Standard Run
+  sprint        Sprint
+  jump, land    Unarmed Jump Running
+  fall          Falling Idle
+  land_hard     Falling To Landing
+  stop, stop_m  Run To Stop (and the same, mirrored)
+  hang          Hanging Idle
+  brace         Hanging Idle (braced, the feet on the wall)
+  hang_l/r      Left Shimmy, Right Shimmy
+  brace_l/r     Braced Hang Shimmy (left and right)
+  hop_up        Braced Hang Hop Up
+  hop_down      Braced Hang Drop
+  climb         Braced Hang To Crouch
+  drop          Drop To Freehang
+  hop_l, hop_r  Braced Hang Hop Left, Braced Hang Hop Right
+  leap          Braced Hang Hop Up (its rise taken out)
+  wallrun       Wall Run
+  vault         Jumping (a one-handed vault)
+  roll          Falling To Roll
+  fight         Sword And Shield Idle
+  slash_in      Stable Sword Inward Slash
+  slash_out     Stable Sword Outward Slash
+  heavy         Sword And Shield Power Slash (its travel taken out)
+  parry         Sword And Shield Blocked Impact
+  hit           Sword And Shield Unblocked Impact
+  fall_f        Sword And Shield Falling Forward Death
+  fall_b        Sword And Shield Falling Back Death
+  dodge         Jumping Backwards Dodge (its travel taken out)
+  stab          Knife Stab With The Rear Hand And Reverse Grip

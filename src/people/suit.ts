@@ -5,6 +5,7 @@ import { CASTER, SHADOW_GLSL, shadowUniforms } from '../render/shadows'
 import { baseLight } from '../render/lit'
 import { AIR_GLSL, K, airUniforms } from '../city/air'
 import { ROOM_GLSL, roomUniforms } from '../city/homes'
+import { addClip, finish, type Clip, type Moves } from './moves'
 
 // You (AGENTS.md "The figure"). The figure is a model, one of five (cast.ts: Grab3D's astronaut, wizard, ninja, knight
 // and cyborg, CC0, AI-assisted; see LICENSES/): one skinned mesh of about 300k triangles on a 24-bone humanoid rig,
@@ -63,8 +64,28 @@ const ALIGN: Record<string, string> = {
 const SIDES = [['Left', -1], ['Right', 1]] as const // (facing -z, your left is -x)
 const TOE_OUT = 0.12 // how far the feet turn out (rad; the model's own turn out twice that)
 
-type RigBone = { bone: THREE.Bone; parent: number; drive: number; pre: THREE.Quaternion; toe: number; w: THREE.Quaternion }
-type Rig = { list: RigBone[]; armQ: THREE.Quaternion; armInv: THREE.Matrix4; footPre: THREE.Quaternion[] }
+// a bone of the model: what turns it, and its turn this frame in the group's frame (w); with clips (moves.ts), its
+// track there and what turns the clip's character's bone into it at rest (C: theirs lined up as ours, then ours
+// lined up as the model's), whether it's the right arm's (that aims), and which turns with where you look
+type RigBone = { bone: THREE.Bone; parent: number; drive: number; pre: THREE.Quaternion; toe: number; w: THREE.Quaternion; track: number; C: THREE.Quaternion; rarm: boolean; look: number }
+type Rig = { list: RigBone[]; armQ: THREE.Quaternion; armInv: THREE.Matrix4; footPre: THREE.Quaternion[]; tracked: boolean; leg: { i: number[]; o: THREE.Vector3[] }[] }
+
+// how bone n is turned at rest so it points as ours do (a limb straight down; a hand on along its forearm; a foot
+// flat, ahead and turned out a little), from where the bones are at rest; null: it has no rule of its own
+function restAlign(n: string, at: (n: string) => THREE.Vector3) {
+  const down = new THREE.Vector3(0, -1, 0), child = ALIGN[n]
+  if (child) return new THREE.Quaternion().setFromUnitVectors(at(child).sub(at(n)).normalize(), down)
+  // (the hand keeps its rest set against the forearm)
+  if (n.endsWith('Hand')) return new THREE.Quaternion().setFromUnitVectors(at(n).sub(at(n.replace('Hand', 'ForeArm'))).normalize(), down)
+  if (n.endsWith('Foot')) {
+    // (flat as it stands, turned out less)
+    const s = n.startsWith('Left') ? -1 : 1
+    const f = at(n.replace('Foot', 'ToeBase')).sub(at(n)).setY(0).normalize()
+    return new THREE.Quaternion().setFromUnitVectors(f, new THREE.Vector3(s * Math.sin(TOE_OUT), 0, -Math.cos(TOE_OUT)))
+  }
+  return null
+}
+const LOOK: Record<string, number> = { Spine: 1, neck: 2, Head: 3 }
 
 const SUIT_VERT = /* glsl */ `
   #include <skinning_pars_vertex>
@@ -249,7 +270,14 @@ export type Drive = {
   flyFast: number // 0..1: hovering .. flat out
   aim: number // 0..1: the right arm out to where you look (casting, or holding something by telekinesis)
   ground: (x: number, y: number, z: number) => number
+  // a move of the walker's, played over the rest (a hang, a climb, a vault: its clip in Suit.moves), and how far into
+  // it (s); anchored, the clip moves the body from where it began (anchor), wherever the walker's put you since
+  act?: string
+  actT?: number
+  anchor?: THREE.Vector3 | null
 }
+type Act = { name: string; clip: Clip | null; t: number; k: number; anch: boolean; at: THREE.Vector3; yaw: number }
+const act = (): Act => ({ name: '', clip: null, t: 0, k: 0, anch: false, at: new THREE.Vector3(), yaw: 0 })
 
 type Foot = { at: THREE.Vector3; from: THREE.Vector3; to: THREE.Vector3; yaw: number; fromYaw: number; swing: boolean; t: number; side: number; dx: number; dz: number }
 
@@ -267,6 +295,10 @@ const _qb = new THREE.Quaternion()
 const _qc = new THREE.Quaternion()
 const _mb = new THREE.Matrix4()
 const _eu = new THREE.Euler()
+const _qr = new THREE.Quaternion()
+const _hp = new THREE.Vector3()
+const _hv = new THREE.Vector3()
+const _ik = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3())
 const TGT = [_a, _b]
 const PITCH = new Float64Array(2)
 const ss = THREE.MathUtils.smoothstep
@@ -294,7 +326,7 @@ export class Suit {
   private readonly ankle = [0.09, 0.09]
   private toe = 0.19
   private heel = 0.08
-  private pelvis0 = 0.98
+  pelvis0 = 0.98 // the hips' height at rest (m)
   private hip0 = 0.965
   private stance = 0.11
   private readonly toeBend = [0, 0]
@@ -314,6 +346,33 @@ export class Suit {
   private time = 0
   private readonly feet: Foot[] = [0, 1].map(i => ({ at: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), yaw: 0, fromYaw: 0, swing: false, t: 0, side: i ? 1 : -1, dx: 0, dz: -1 }))
   private started = false
+  // the clips (moves.ts): set once for every figure before they're dressed (the Isles); without them, the gait above
+  static moves: Moves | null = null
+  private clipK = 0 // how much the clips pose the figure (not flying)
+  private aimK = 0
+  private drv: Drive | null = null
+  private pose = new Float32Array(4)
+  private loops: Clip[] = []
+  private readonly wl = new Float32Array(4)
+  private cycle = 0 // the way round the walking and running loops (0: the left heel strikes)
+  private idleT2 = 0
+  private inAir = false
+  private airT = 9
+  private airK = 0
+  private v0 = 4 // how fast you left the ground (up)
+  private vy = 0
+  private landT = 9
+  private landK = 0
+  private hard = false
+  private sp0 = 0
+  private stopT = 9
+  private stopK = 0
+  private stopClip: Clip | null = null
+  private readonly stopAt = new THREE.Vector3()
+  private acts = [act(), act()] // the walker's move now, and the last one, easing out
+  private actW = 0
+  private readonly gOff = [0, 0]
+  private readonly lookQ = [0, 1, 2].map(() => new THREE.Quaternion())
   /** how far the hips are over (+) or under (-) where they'd stand: the first-person eye follows it */
   bob = 0
   onPlant: (strength: number) => void = () => {}
@@ -387,39 +446,47 @@ export class Suit {
     this.stance = 0.92 * wide
 
     // its bones in order from the hips, each with what turns it: ours (and the model's rest turn, its bone first
-    // turned to point the way ours does at rest), or its parent (and its own turn at rest)
+    // turned to point the way ours does at rest), or its parent (and its own turn at rest). With clips, each bone's
+    // track and the turn from the clips' character's bone (lined up the same way, or as its parent is) to it.
     const arm = bone('Hips').parent!
     const list: RigBone[] = []
     const index = new Map<THREE.Object3D, number>()
-    const down = new THREE.Vector3(0, -1, 0)
     const footPre: THREE.Quaternion[] = []
+    const M = Suit.moves
+    const src = (n: string) => {
+      const i = M!.bones.indexOf(n) * 7
+      return new THREE.Vector3(M!.rest[i + 4], M!.rest[i + 5], M!.rest[i + 6])
+    }
+    const lineT = new Map<THREE.Object3D, THREE.Quaternion>(), lineS = new Map<THREE.Object3D, THREE.Quaternion>()
     bone('Hips').traverse(o => {
       const b = o as THREE.Bone
       if (!b.isBone) return
       const drive = DRIVEN[b.name] ?? -1
-      const pre = new THREE.Quaternion()
-      if (drive >= 0) {
-        const align = new THREE.Quaternion()
-        const child = ALIGN[b.name]
-        if (child) align.setFromUnitVectors(at(child).sub(at(b.name)).normalize(), down)
-        else if (b.name.endsWith('Hand')) {
-          // (the hand keeps its rest set against the forearm)
-          const fore = b.name.replace('Hand', 'ForeArm')
-          align.setFromUnitVectors(at(b.name).sub(at(fore)).normalize(), down)
-        } else if (b.name.endsWith('Foot')) {
-          // (flat as it stands, turned out less)
-          const s = b.name.startsWith('Left') ? -1 : 1
-          const f = at(b.name.replace('Foot', 'ToeBase')).sub(at(b.name)).setY(0).normalize()
-          align.setFromUnitVectors(f, _a.set(s * Math.sin(TOE_OUT), 0, -Math.cos(TOE_OUT)))
-        }
-        pre.copy(align).multiply(turn(b))
-      } else pre.copy(b.quaternion)
+      const own = restAlign(b.name, at)
+      const pre = drive >= 0 ? (own?.clone() ?? new THREE.Quaternion()).multiply(turn(b)) : b.quaternion.clone()
       const toe = b.name === 'LeftToeBase' ? 0 : b.name === 'RightToeBase' ? 1 : -1
+      const pi = index.get(b.parent!) ?? -1
+      const track = M ? M.bones.indexOf(b.name) : -1
+      const C = new THREE.Quaternion()
+      if (M) {
+        const lt = (own ?? lineT.get(b.parent!) ?? new THREE.Quaternion()).clone()
+        lineT.set(b, lt)
+        if (track >= 0) {
+          const ls = restAlign(b.name, src) ?? lineS.get(b.parent!) ?? new THREE.Quaternion()
+          lineS.set(b, ls)
+          C.fromArray(M.rest, track * 7).premultiply(ls).invert().multiply(lt.clone().multiply(turn(b)))
+        }
+      }
+      const rarm = b.name === 'RightArm' || (pi >= 0 && list[pi].rarm)
       index.set(b, list.length)
-      list.push({ bone: b, parent: index.get(b.parent!) ?? -1, drive, pre, toe, w: new THREE.Quaternion() })
+      list.push({ bone: b, parent: pi, drive, pre, toe, w: new THREE.Quaternion(), track, C, rarm, look: LOOK[b.name] ?? 0 })
       if (b.name.endsWith('Foot')) footPre[b.name.startsWith('Left') ? 0 : 1] = pre
     })
-    this.rig = { list, armQ: turn(arm), armInv: arm.matrixWorld.clone().invert(), footPre }
+    // (the legs, for their IK over the ground: each bone's place from its parent's, in its parent's frame at rest)
+    const li = (n: string) => list.findIndex(r => r.bone.name === n)
+    const off = (n: string) => at(n).sub(at(bone(n).parent!.name)).applyQuaternion(turn(bone(n).parent!).invert())
+    const leg = SIDES.map(([s]) => ({ i: [li(s + 'UpLeg'), li(s + 'Leg'), li(s + 'Foot')], o: [off(s + 'UpLeg'), off(s + 'Leg'), off(s + 'Foot')] }))
+    this.rig = { list, armQ: turn(arm), armInv: arm.matrixWorld.clone().invert(), footPre, tracked: list.some(r => r.track >= 0), leg }
 
     // the mesh: our material on its maps, never culled (it's always near the eye when shown), casting a shadow
     const old = m.material as THREE.MeshStandardMaterial
@@ -442,11 +509,11 @@ export class Suit {
     this.retarget()
   }
 
-  // turn the model's bones to match ours
+  // turn the model's bones to match ours, or (by clipK) the clips' pose; then the legs to the ground under them
   private retarget() {
     const rig = this.rig
     if (!rig) return
-    const B = this.bones, G = this.G
+    const B = this.bones, G = this.G, k = this.clipK, P = this.pose
     for (let i = 0; i < B.length; i++) {
       const p = BONES[i][1]
       if (p < 0) G[i].copy(B[i].quaternion)
@@ -460,10 +527,178 @@ export class Suit {
         const f = r.toe ? J.footR : J.footL
         r.w.copy(G[f]).multiply(_qa.setFromAxisAngle(_x.set(1, 0, 0), this.toeBend[r.toe])).multiply(rig.footPre[r.toe]).multiply(r.pre)
       } else r.w.multiplyQuaternions(parent, r.pre)
-      r.bone.quaternion.copy(parent).invert().multiply(r.w)
+      if (k > 0 && r.track >= 0) {
+        // (leaning into a turn as ours does, the head and chest to where you look; the right arm ours as it aims)
+        _qr.fromArray(P, r.track * 4).multiply(r.C).premultiply(G[J.root])
+        if (r.look) _qr.premultiply(this.lookQ[r.look - 1])
+        r.w.slerp(_qr, r.rarm ? k * (1 - this.aimK) : k)
+      }
     }
     // the hips' place
-    rig.list[0].bone.position.copy(B[J.pelvis].position).applyQuaternion(G[J.root]).add(B[J.root].position).applyMatrix4(rig.armInv)
+    const hp = _hp.copy(B[J.pelvis].position).applyQuaternion(G[J.root]).add(B[J.root].position)
+    if (k > 0) {
+      hp.lerp(_hv.fromArray(P, P.length - 4).multiplyScalar(this.pelvis0).applyQuaternion(G[J.root]), k)
+      this.legIK(hp, k * (1 - this.airK) * (1 - this.actW))
+    }
+    for (const r of rig.list) r.bone.quaternion.copy(r.parent < 0 ? rig.armQ : rig.list[r.parent].w).invert().multiply(r.w)
+    rig.list[0].bone.position.copy(hp).applyMatrix4(rig.armInv)
+  }
+
+  // the clips' pose for now (Suit.moves; this.pose): standing, walking, jogging, running or sprinting, blended by
+  // speed and played at the rate that keeps the feet from sliding; in the air, the jump's arc by how fast you're
+  // rising or falling (its take-off as you leave, its top at yours, its legs reaching down as you come down), and
+  // past that a long fall's flailing; landing, a landing's clip (a hard one from high up), cut short if you go on
+  private play(d: Drive, dt: number) {
+    const M = Suit.moves!, C = M.clips, h = this.pelvis0, v = this.speed
+    if (this.pose.length !== M.B * 4) this.pose = new Float32Array(M.B * 4)
+    const P = this.pose
+    if (!this.loops.length) this.loops = ['walk', 'jog', 'run', 'sprint'].flatMap(n => (C[n] ? [C[n]] : []))
+    const L = this.loops, wl = this.wl
+    // the walker's move: its clip over the rest, the last one easing out under it
+    const A = this.acts, an = d.act ?? ''
+    if (an !== A[0].name) {
+      const n = A[1]
+      A[1] = A[0]
+      A[0] = n
+      n.name = an
+      n.clip = (an && C[an]) || null
+      n.k = 0
+      n.anch = !!d.anchor
+      if (d.anchor) n.at.copy(d.anchor)
+    }
+    A[0].t = d.actT ?? 0
+    A[0].yaw = d.yaw // (the last one easing out keeps facing the way it did: a hang's, as you turn to jump off it)
+    A[1].t += dt
+    A[0].k += ((A[0].clip ? 1 : 0) - A[0].k) * ease(dt, 12)
+    A[1].k *= Math.exp(-dt * 12)
+    const as = A[0].k + A[1].k, an0 = as > 1 ? A[0].k / as : A[0].k, an1 = as > 1 ? A[1].k / as : A[1].k
+    const aw = (this.actW = Math.min(1, as)), ow = 1 - aw
+    const air = !(d.grounded && d.air < 0.12)
+    if (aw > 0.5) this.airT = 0 // (no landing after a hang or a climb)
+    if (air !== this.inAir) {
+      if (air) (this.airT = 0), (this.v0 = Math.max(3, d.vel.y))
+      else if (this.airT > 0.3) (this.landT = 0), (this.landK = 1), (this.hard = this.vy < -9 && !!C.land_hard)
+      this.inAir = air
+    }
+    this.vy = d.vel.y
+    this.airT += dt
+    this.landT += dt
+    this.airK += ((air ? 1 : 0) - this.airK) * ease(dt, air ? 12 : 30)
+    const land = this.hard ? C.land_hard : C.land
+    if (land && (this.landT > land.dur * 0.6 || v > 1.5)) this.landK *= Math.exp(-dt * (v > 1.5 && !this.hard ? 9 : 5))
+    // stopping from a run: the clip's braking steps, on the foot that's ahead (it's in both, one mirrored), its feet
+    // kept where they land as the body comes to a stop over them
+    const sp = Math.hypot(d.vel.x, d.vel.z)
+    if (this.stopK < 0.01 && !air && !an && v > 2.2 && sp < v - 0.4 && this.sp0 - sp > 4 * dt && C.stop && C.stop_m) {
+      this.stopT = 0
+      this.stopK = 1
+      this.stopClip = this.cycle < 0.25 || this.cycle > 0.75 ? C.stop : C.stop_m
+      this.stopAt.copy(d.pos)
+    }
+    this.sp0 = sp
+    this.stopT += dt
+    if (this.stopClip && (this.stopT > this.stopClip.dur * 0.7 || sp > 1.5 || air)) this.stopK *= Math.exp(-dt * (sp > 1.5 || air ? 12 : 4))
+    const sw = this.stopK * Math.min(1, this.stopT / 0.08)
+    // the loops' weights by speed (their speeds this figure's: by its hip height); below a walk, standing in with it
+    wl.fill(0)
+    let idle = 0, rate = 1
+    const v0 = L[0].speed * h, vN = L[L.length - 1].speed * h
+    if (v < v0) {
+      const a = ss(v, 0.05, v0 * 0.6)
+      idle = 1 - a
+      wl[0] = a
+      rate = Math.max(0.4, v / v0)
+    } else if (v >= vN) (wl[L.length - 1] = 1), (rate = v / vN)
+    else
+      for (let i = 0; i + 1 < L.length; i++) {
+        const a0 = L[i].speed * h, a1 = L[i + 1].speed * h
+        if (v >= a0 && v < a1) (wl[i + 1] = (v - a0) / (a1 - a0)), (wl[i] = 1 - wl[i + 1])
+      }
+    let T = 0, ws = 0, R = 0
+    for (let i = 0; i < L.length; i++) (T += wl[i] * L[i].dur), (ws += wl[i]), (R += wl[i] * L[i].right)
+    const was = this.cycle
+    if (ws > 1e-3 && v > 0.05) this.cycle = (this.cycle + (dt * rate * ws) / T) % 1
+    else this.cycle = 0
+    // (a footfall as each heel strikes)
+    if (!air && ws > 0.5 && v > 0.3 && (this.cycle < was || (was < R / ws && this.cycle >= R / ws))) this.onPlant(Math.min(1, 0.25 + v / 5))
+    P.fill(0)
+    const lw = land ? this.landK : 0, g = (1 - this.airK) * (1 - lw) * (1 - sw) * ow
+    this.idleT2 += dt
+    addClip(M, C.idle, this.idleT2, g * idle, P)
+    for (let i = 0; i < L.length; i++) addClip(M, L[i], this.cycle * L[i].dur, g * wl[i], P)
+    if (land) addClip(M, land, this.landT, (1 - this.airK) * lw * (1 - sw) * ow, P)
+    if (this.stopClip) addClip(M, this.stopClip, this.stopT, (1 - this.airK) * sw * ow, P)
+    if (A[0].clip) addClip(M, A[0].clip, A[0].t, an0, P)
+    if (A[1].clip) addClip(M, A[1].clip, A[1].t, an1, P, A[1].yaw - d.yaw)
+    const fw = C.fall ? ss(-d.vel.y, 1.3 * this.v0, 2.2 * this.v0) : 0
+    if (C.jump) addClip(M, C.jump, clamp((this.v0 - d.vel.y) / (2 * this.v0), 0, 1) * C.jump.dur, this.airK * (1 - fw) * ow, P)
+    if (C.fall) addClip(M, C.fall, this.airT, this.airK * fw * ow, P)
+    finish(P)
+    // (an anchored clip held where it began, the stop's feet where they were put down: moved back by how far you've
+    // gone since)
+    this.anchor(d, this.stopAt, sw * ow, false)
+    if (A[0].anch) this.anchor(d, A[0].at, an0)
+    if (A[1].anch) this.anchor(d, A[1].at, an1)
+    // where you look: the chest a little, the neck more, the head the rest
+    // (not round over the shoulder to look behind)
+    const yaw = clamp(d.look * 0.8, -1, 1) * (1 - ss(Math.abs(d.look), 1.9, 2.6)), pitch = clamp(d.pitch * 0.55, -0.5, 0.6)
+    this.lookQ[0].setFromEuler(_eu.set(0, yaw * 0.15, 0))
+    this.lookQ[1].setFromEuler(_eu.set(pitch * 0.4, yaw * 0.5, 0, 'YXZ'))
+    this.lookQ[2].setFromEuler(_eu.set(pitch, yaw, 0, 'YXZ'))
+  }
+
+  private anchor(d: Drive, at: THREE.Vector3, w: number, up = true) {
+    if (w < 0.001) return
+    const P = this.pose, h = this.pelvis0, k = P.length - 4
+    const c = Math.cos(d.yaw), s = Math.sin(d.yaw), dx = d.pos.x - at.x, dy = up ? d.pos.y - at.y : 0, dz = d.pos.z - at.z
+    P[k] -= ((dx * c - dz * s) * w) / h
+    P[k + 1] -= (dy * w) / h
+    P[k + 2] -= ((dx * s + dz * c) * w) / h
+  }
+
+  // the legs to the ground: each ankle's height over the ground under it (against the ground under you; a slope, a
+  // step) put on it by two-bone IK in the leg's own plane, the hips down to let the lower reach; the feet keep the
+  // clips' turn. k: how much (not in the air).
+  private legIK(hp: THREE.Vector3, k: number) {
+    const d = this.drv, L = this.rig!.list, legs = this.rig!.leg
+    if (!d) return
+    const c = Math.cos(d.yaw), s = Math.sin(d.yaw), e = ease(d.dt, 18)
+    for (let i = 0; i < 2; i++) {
+      const [u, l] = legs[i].i, o = legs[i].o
+      const hip = _ik[i * 3].copy(o[0]).applyQuaternion(L[0].w).add(hp)
+      const knee = _ik[i * 3 + 1].copy(o[1]).applyQuaternion(L[u].w).add(hip)
+      const ank = _ik[i * 3 + 2].copy(o[2]).applyQuaternion(L[l].w).add(knee)
+      const g = d.ground(d.pos.x + ank.x * c + ank.z * s, d.pos.y + 0.6, d.pos.z - ank.x * s + ank.z * c) - d.pos.y
+      this.gOff[i] += ((Number.isFinite(g) ? clamp(g, -0.45, 0.45) : 0) * k - this.gOff[i]) * e
+    }
+    const drop = Math.min(0, this.gOff[0], this.gOff[1])
+    hp.y += drop
+    if (Math.abs(this.gOff[0]) + Math.abs(this.gOff[1]) < 0.004) return
+    for (let i = 0; i < 2; i++) {
+      const [u, l] = legs[i].i, o = legs[i].o
+      const hip = _ik[i * 3], knee = _ik[i * 3 + 1], ank = _ik[i * 3 + 2]
+      hip.y += drop
+      knee.y += drop
+      ank.y += drop
+      const a = o[1].length(), b = o[2].length()
+      const tv = _a.copy(ank).setY(ank.y - drop + this.gOff[i]).sub(hip)
+      let dist = tv.length()
+      if (dist < 1e-4) continue
+      tv.divideScalar(dist)
+      dist = Math.min(dist, 0.999 * (a + b))
+      // (the knee where it was, round the line from the hip to the foot)
+      const pole = _b.subVectors(knee, hip)
+      pole.addScaledVector(tv, -pole.dot(tv))
+      if (pole.lengthSq() < 1e-8) pole.set(-s, 0, -c)
+      pole.normalize()
+      const cosA = clamp((a * a + dist * dist - b * b) / (2 * a * dist), -1, 1)
+      const nk = _c.copy(hip).addScaledVector(tv, a * cosA).addScaledVector(pole, a * Math.sqrt(1 - cosA * cosA))
+      _qr.setFromUnitVectors(_d.subVectors(knee, hip).normalize(), _y.subVectors(nk, hip).normalize())
+      L[u].w.premultiply(_qr)
+      _d.subVectors(ank, knee).normalize().applyQuaternion(_qr)
+      _y.copy(hip).addScaledVector(tv, dist).sub(nk).normalize()
+      L[l].w.premultiply(_qa.setFromUnitVectors(_d, _y).multiply(_qr))
+    }
   }
 
   /** Where the right hand's palm is, in the group's parent's frame (the base's): spells come from it. */
@@ -722,7 +957,16 @@ export class Suit {
         hand.rotation.set(THREE.MathUtils.lerp(hand.rotation.x, -0.55, a), 0, 0)
       }
     }
+    this.clipK = Suit.moves && this.rig?.tracked ? 1 - fl : 0
+    this.aimK = d.aim
+    this.drv = d
+    if (this.clipK > 0) this.play(d, dt)
     this.retarget()
+  }
+
+  // a footfall of the gait's (the clips make their own)
+  private plant(s: number) {
+    if (this.clipK < 0.5) this.onPlant(s)
   }
 
   // foot i's place in the world now (from its bones, before this frame's pose)
@@ -748,7 +992,7 @@ export class Suit {
       f.yaw = d.yaw
       if (sp > 0.2) (f.dx = d.vel.x / sp), (f.dz = d.vel.z / sp)
       else (f.dx = -Math.sin(d.yaw)), (f.dz = -Math.cos(d.yaw))
-      this.onPlant(Math.min(1, 0.25 + this.speed / 5))
+      this.plant(Math.min(1, 0.25 + this.speed / 5))
     } else if (!inStance && !f.swing) {
       // up, from where it had rolled to over its toe
       f.swing = true
@@ -781,7 +1025,7 @@ export class Suit {
         f.swing = false
         f.at.copy(f.to)
         f.yaw = d.yaw
-        this.onPlant(0.15)
+        this.plant(0.15)
         this.stepper = -1
       }
       return

@@ -75,6 +75,7 @@
       #objective b { color: #ffb347; letter-spacing: 0.2em; font-size: 10px; margin-right: 10px; font-weight: 600; }
       #objective span { margin-left: 14px; opacity: 0.75; font-size: 11px; color: #bfeaff; }
       #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 5; }
+      #veil { position: fixed; inset: 0; background: radial-gradient(ellipse at 50% 45%, #fff 0%, #f2f2fa 50%, #dcdcec 100%); opacity: 0; pointer-events: none; z-index: 1; }
       #pause { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; text-align: center; background: #000a; border: 1px solid #ffffff33; border-radius: 6px; padding: 18px 30px; letter-spacing: 0.2em; font-size: 13px; text-transform: uppercase; z-index: 3; }
       #pause.off { pointer-events: none; }
       #pause small { display: block; margin-top: 8px; letter-spacing: 0.08em; text-transform: none; opacity: 0.7; font-size: 11px; }
@@ -100,6 +101,7 @@
     <div class="hud off" id="pause">Click to play<small>the mouse looks and steers · Esc frees it</small></div>
     <div id="reticle"></div>
     <div id="flash"></div>
+    <div id="veil"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

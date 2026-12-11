@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { K } from '../city/air'
 import { LIT_GLSL, SKY_GLSL, SUN, litUniforms } from './look'
 import { FAR, MAPPED, POND, STREAM, rng } from './shape'
-import { NIGHT_GLSL, atNight } from './night'
+import { NIGHT_GLSL, atNight, moods } from './night'
 
 // The Isles' sky (AGENTS.md "The Isles"): painted per pixel, behind everything (drawn after the solid things, so only
 // where nothing is); a sea of cloud far below, its billows lit by the low sun from one function of noise; cumulus as
@@ -149,6 +149,8 @@ export function buildSky(beacon: THREE.Vector3) {
   const du = (dome.material as THREE.ShaderMaterial).uniforms
   atNight(du.uCLit, '#a4b2e4', 0.42 * K)
   atNight(du.uCShade, '#262c5e', 0.3 * K)
+  moods(du.uCLit, ['#f4f8ff', 1.1 * K], ['#fffaf0', 1.12 * K], ['#ffffff', 1.15 * K])
+  moods(du.uCShade, ['#9cb0d8', 0.62 * K], ['#a8b8d8', 0.66 * K], ['#8cb0dc', 0.66 * K])
   dome.renderOrder = 3 // (after the solid things: only where nothing's been drawn)
   dome.frustumCulled = false
 
@@ -198,6 +200,9 @@ export function buildSky(beacon: THREE.Vector3) {
   atNight(su.uLit, '#8494d0', 0.34 * K)
   atNight(su.uShade, '#1c2454', 0.24 * K)
   atNight(su.uDeep, '#10163c', 0.18 * K)
+  moods(su.uLit, ['#eef4ff', 1.05 * K], ['#fff6ea', 1.05 * K], ['#f4fbff', 1.08 * K])
+  moods(su.uShade, ['#8ea4cc', 0.5 * K], ['#98aed0', 0.52 * K], ['#7ea6d4', 0.52 * K])
+  moods(su.uDeep, ['#7a8ebc', 0.42 * K], ['#8298c4', 0.42 * K], ['#6890c8', 0.42 * K])
   sea.matrixAutoUpdate = false
 
   // ---- cumulus: soft sprites, each lit as a ball of cloud
@@ -318,6 +323,8 @@ export function buildSky(beacon: THREE.Vector3) {
   const cu = (cloud.material as THREE.ShaderMaterial).uniforms
   atNight(cu.uLit, '#a4b4e8', 0.44 * K)
   atNight(cu.uShade, '#3c4888', 0.34 * K)
+  moods(cu.uLit, ['#f2f6ff', 1.0 * K], ['#fff8ee', 1.02 * K], ['#ffffff', 1.05 * K])
+  moods(cu.uShade, ['#98acd4', 0.55 * K], ['#a0b4d6', 0.58 * K], ['#86acd8', 0.58 * K])
   cloud.renderOrder = 4
   cloud.frustumCulled = false
   const order = puffs.map((_, i) => i), d2 = new Float32Array(N)

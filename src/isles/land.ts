@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { LIT_GLSL, SKY_GLSL, litUniforms } from './look'
-import { CRATER_GLSL, FAR, LAKE, LAKE_W, MAP_GLSL, REGIONS, farTop, islesOf, mapU, rimAt, topOf, type Isle } from './shape'
+import { AWAY_GLSL, CRATER_GLSL, FAR, LAKE, LAKE_W, MAP_GLSL, REGIONS, farTop, islesOf, mapU, rimAt, topOf, type Isle } from './shape'
 
 // The isles' solid things (AGENTS.md "The Isles"): their grassy tops, the rock they hang from, and (village.ts) all
 // that's built on them. Parts are put together in a Kit and merged, one mesh per material; one program paints every
@@ -12,6 +12,7 @@ export const S = { top: 0, wild: 1, rock: 2, plaster: 3, stone: 4, wood: 5, moss
 export const IN = 32
 
 const VERT = /* glsl */ `
+  ${AWAY_GLSL}
   attribute vec3 aCol;
   attribute float aSurf, aSway;
   uniform float uNow;
@@ -28,6 +29,7 @@ const VERT = /* glsl */ `
       p.y += sin(t * 1.4 + p.y) * aSway * 0.025;
     }
     vec4 w = modelMatrix * vec4(p, 1.0);
+    if (away(w.xz)) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
     vPos = w.xyz;
     vW = p;
     vN = mat3(modelMatrix) * normal;
@@ -475,8 +477,7 @@ const addRock = (kit: Kit, s: Isle, seg: number, rings: number, topAt: (x: numbe
   for (let i = 0; i < t.length; i++) c.setXYZ(i, t[i], 0, 0)
 }
 
-// Each region's mapped isles twice: near (their tops a fine grid, the rock in full) and, for seeing them from another
-// region, lo (rings out from the middle, the rock coarser); isles.ts shows one or the other by how far off you are.
+// Each region's mapped isles: their tops a fine grid, the rock in full (a region is only seen from inside it).
 export function buildLand(material: THREE.Material) {
   const far = new Kit(), small = new Kit()
   for (const s of FAR) {
@@ -488,16 +489,14 @@ export function buildLand(material: THREE.Material) {
     addRock(kit, s, big ? 128 : 48, big ? 22 : 12, top)
   }
   const regions = REGIONS.map((r, i) => {
-    const near = new Kit(), lo = new Kit()
+    const near = new Kit()
     for (const s of islesOf(r)) {
       const top = (x: number, z: number) => topOf(s, s.x + x, s.z + z)
       near.add(gridTopGeometry(s), null, S.top)
       addRock(near, s, s.main ? 384 : s.r > 40 ? 300 : 220, s.main ? 30 : 24, top)
-      lo.add(farTopGeometry(s, s.r > 40 ? 160 : 64, s.r > 40 ? 24 : 8, top), null, S.top)
-      addRock(lo, s, s.r > 40 ? 128 : 48, s.r > 40 ? 18 : 10, top)
     }
     if (i === 0) near.parts.push(...small.parts) // (the stepping stones in the air, near the village)
-    return { region: r, near: near.mesh(material), lo: lo.mesh(material) }
+    return { region: r, near: near.mesh(material) }
   })
   return { far: far.mesh(material), regions }
 }

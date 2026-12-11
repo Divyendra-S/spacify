@@ -347,8 +347,8 @@ lanterns and a swing in it, standing stones with runes alight, glowing mushrooms
 domed telescope turned to the ringed planet, an armillary sphere that turns, crystals). Four of the outer isles are
 lived on, to fly to (`OUTER`, unmapped; `regions.ts` builds them): Shepherd's Rest (a paddock and its flock), Highkeep
 (a tower, a curtain wall, banners), a travellers' camp (tents, a wagon, a fire) and an orchard (fruit trees, hives);
-the old temple's ruin has lanterns and a hermit, and walking through its gate takes you to one of the map's stops. On the horizon, half a kilometre off, are three more regions, each a big
-isle and its neighbours: Frostpeak (north-west: a snowy mountain with a summit cairn and a ledge, a
+the old temple's ruin has lanterns and a hermit, and walking through its gate takes you to one of the map's stops. Past walls of cloud, half a kilometre off, are three more
+regions, each a big isle and its neighbours, a world of its own with its own sky and hour: Frostpeak (north-west: a snowy mountain with a summit cairn and a ledge, a
 lodge village round a fire, a hot spring, a frozen pond, pines, a woodcutter's isle, a bell on a high isle) and Haven
 (south-east: a town of tiled two-storey houses on a ring road, a plaza with a fountain and stalls, a clock
 tower, a tavern, docks with two airships tied up; a third airship flies a loop through all three regions). Mirrormere
@@ -369,18 +369,25 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map per region (`REGIONS`: height,
   worn ways, flowers, grass; `bakeMap(region)`, the village's 1440² over 448 m, the others' 1024² over 392 m) all read
   it. The shaders read the eye's region's map (`mapU`, `MAP_GLSL`; `useRegion()` swaps it when the eye crosses over),
-  so a region's ground and grass are only right near it; where that map has no isle (another region's, or the outer
-  scenery, seen from here) the land shader draws plain meadow. Frostpeak's snow is `snowAt()` (`SNOW_GLSL`, in the lit GLSL:
+  so a region's ground and grass are only right near it; where that map has no isle (the outer scenery) the land
+  shader draws plain meadow. Frostpeak's snow is `snowAt()` (`SNOW_GLSL`, in the lit GLSL:
   it also turns the ground's bounce light white), by distance from its region's centre. Mirrormere's top is `lakeTop()`
   (a ridge, its islets, the notch it spills by; under water you stand chest-deep, swimming), and its stone is
   `crater()` and `hexCell()` (`CRATER_GLSL`: the ground's hexagons, sand at the shore, seams lit only at night, and the
   lake's floor); its columns are `S.basalt`. Change the land there and nowhere
   else. Hills are `HILLS` on the main isle and an isle's own `hills`. Level ground (squares, yards, a house's footprint,
   the mill's and lighthouse's feet) is `FLATS`; what stands where is in `shape.ts` too.
+- Only the eye's region is drawn (the nearest of `REGIONS`' centres, so the borders are where two are equally near): its
+  own meshes are shown and the others' hidden (`own` in `isles.ts`), and the draws shared by every region (the isles,
+  the falls) drop the others' vertices in their vertex shader (`AWAY_GLSL`, `uHere`). Each region has its own mood: its
+  day colours (`moods()` in `night.ts`, after a uniform's village value: Frostpeak's cold morning, Haven's bright
+  afternoon, Mirrormere's noon) and its sun (`SUNS`), swapped by `setMood()` as you cross. Between them is a wall of
+  cloud: within 90 m of a border the haze thickens (`uAirK`), and within 26 m a white veil (`#veil`) covers the screen,
+  so you never see a region pop in.
 - Each isle is a grass top and a rock shell hung from its rim (`land.ts`). The shell's first ring is the top's own edge:
   anywhere else, you see through the gap into the hollow isle. Mapped isles' tops are fine grids that read the map.
 - Everything built is merged by `Kit` into one mesh per material and region (`into(x, z)` in `village.ts` picks the
-  region's kits; a region's isles are fine grids within 420 m, coarse rings beyond), each part's look picked per vertex
+  region's kits), each part's look picked per vertex
   (`S` in `land.ts`, drawn in the shader with no textures: snow, ice, the spring's water, tiles and the clock's face
   among them): the near isles, the far ones, the village and hamlets, their cloth (banners,
   bunting and awnings sway), and the mill's sails, the boat and the armillary sphere's three rings (their own meshes,

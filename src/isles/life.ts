@@ -175,7 +175,7 @@ export function buildLife(glows: Glow[], fires: THREE.Vector3[]) {
           vQ = position.xy;
           float breathe = 0.85 + 0.15 * sin(uNow * (2.1 + iC.w) + iC.w * 30.0) * sin(uNow * 3.7 + iC.w * 11.0);
           // (and gone as you come up to it: there you're in its light, and a halo would only haze the view)
-          vCol = iC.rgb * breathe * smoothstep(s, s * 3.0, d) * (1.0 - smoothstep(120.0, 260.0, d));
+          vCol = iC.rgb * breathe * smoothstep(s, s * 3.0, d) * (1.0 - smoothstep(100.0, 200.0, d)); // (and not as far as the next region)
           gl_Position = projectionMatrix * v;
         }`,
       fragmentShader: /* glsl */ `
@@ -259,6 +259,7 @@ export function buildLife(glows: Glow[], fires: THREE.Vector3[]) {
             half_ = vec2(iB.z * 2.4) * step(0.01, vA);
           }
           vec4 v = modelViewMatrix * vec4(c, 1.0);
+          if (iA.w < 0.5 && dot(v.xyz, v.xyz) > 230.0 * 230.0) half_ = vec2(0.0); // (another region's fire)
           if (iA.w < 0.5) {
             // (turned to the eye about the upright: the view's own up, kept upright in the world)
             vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz, side = normalize(cross(up, vec3(0.0, 0.0, 1.0)) + vec3(1e-4, 0.0, 0.0));

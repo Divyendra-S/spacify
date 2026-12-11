@@ -15,12 +15,30 @@ export const PLANET = new THREE.Vector3(0.7, 0.26, -0.7).normalize()
 const DAY = SUN.clone()
 const lin = (hex: string, k = 1) => new THREE.Color(hex).multiplyScalar(k)
 
-const tweens: { c: THREE.Color; day: THREE.Color; dusk: THREE.Color; night: THREE.Color; light: boolean }[] = []
+const tweens: { c: THREE.Color; day: THREE.Color; dusk: THREE.Color; night: THREE.Color; light: boolean; days?: THREE.Color[] }[] = []
 /** Give a colour uniform its night value (and, if given, its value at sunset, on the way); its day value is whatever
  * it holds now. */
 export function atNight(u: { value: THREE.Color }, hex: string, k: number, duskHex?: string, duskK = k) {
   const night = lin(hex, k)
   tweens.push({ c: u.value, day: u.value.clone(), dusk: duskHex ? lin(duskHex, duskK) : u.value.clone().lerp(night, 0.5), night, light: false })
+}
+
+/** Each region is a world of its own (AGENTS.md "The Isles"): its own day. A colour's day at Frostpeak, Haven and
+ * Mirrormere ([hex, k] each; the village's is the one it holds), after atNight(). */
+export function moods(u: { value: THREE.Color }, ...days: [string, number][]) {
+  const tw = tweens.find(t => t.c === u.value)!
+  tw.days = [tw.day.clone(), ...days.map(([h, k]) => lin(h, k))]
+}
+// (and where each one's sun stands by day: elevation, azimuth: low and gold over the village, lower over the snow, in the
+// east, high over Haven, near overhead over Mirrormere's lagoon)
+const SUNS = [[Math.asin(DAY.y), Math.atan2(DAY.z, DAY.x)], [0.2, 0.52], [0.62, 2.75], [1.0, 2.5]]
+/** Into region i's day (then setNight again, and aim the shadows). */
+export function setMood(i: number) {
+  for (const tw of tweens) if (tw.days) tw.day.copy(tw.days[i])
+  ;[E0, A0] = SUNS[i]
+  A1 = Math.atan2(MOON.z, MOON.x)
+  while (A1 > A0) A1 -= Math.PI * 2 // (the short way round: through the south)
+  if (A0 - A1 > Math.PI) A1 += Math.PI * 2
 }
 
 export const nightUniforms = {
@@ -49,13 +67,25 @@ export function nightPalette(renderer: THREE.WebGLRenderer) {
   atNight(s.uHorizonSun, '#3a4a86', 0.6 * K, '#ff7a38', 1.3 * K)
   atNight(s.uGlow, '#9ab0ec', 0.32 * K, '#ff7028', 2.0 * K)
   atNight(s.uBelow, '#10163a', 0.4 * K, '#8a68a8', 0.55 * K)
+  // the other regions' days: Frostpeak a cold clear morning, Haven a warm bright afternoon, Mirrormere a lagoon at noon
+  moods(u.uSkyCol, ['#88a8ec', 0.55 * K], ['#7aa8f0', 0.5 * K], ['#5a9af4', 0.55 * K])
+  moods(u.uHaze, ['#c8dcf6', 0.88 * K], ['#c4daf2', 0.86 * K], ['#a8d8f6', 0.86 * K])
+  moods(u.uHazeSun, ['#ffe6d0', 0.95 * K], ['#fff0d8', 0.95 * K], ['#eaf6ff', 0.95 * K])
+  moods(u.uSunTint, ['#fff0e0', 0.95], ['#fff2dc', 1.0], ['#fffaf0', 1.05])
+  moods(s.uBounce, ['#d0dcf0', 0.3 * K], ['#c0b478', 0.3 * K], ['#e0d8b8', 0.32 * K])
+  moods(s.uZenith, ['#3560c8', 0.6 * K], ['#2c6ce0', 0.62 * K], ['#0a3ccc', 0.62 * K])
+  moods(s.uMid, ['#86aee8', 0.8 * K], ['#68a4f0', 0.82 * K], ['#2a80ec', 0.8 * K])
+  moods(s.uHorizon, ['#dcecff', 0.95 * K], ['#d2e6fa', 0.95 * K], ['#aee0fa', 0.95 * K])
+  moods(s.uHorizonSun, ['#ffe4c8', 1.05 * K], ['#fff0d4', 1.05 * K], ['#eef8ff', 1.0 * K])
+  moods(s.uGlow, ['#ffe8cc', 1.2 * K], ['#fff2dc', 1.1 * K], ['#fffaf0', 1.0 * K])
+  moods(s.uBelow, ['#aac0e0', 0.75 * K], ['#a2c2e8', 0.75 * K], ['#80bce6', 0.75 * K])
   nightUniforms.uGalaxy.value = bakeGalaxy(renderer)
 }
 
 // The way the light goes from day to night: the sun sinks in the west to under the horizon (the sky's glow stays
 // where it went down), passes under the isles, and comes up as the moon in the east.
-const E0 = Math.asin(DAY.y), A0 = Math.atan2(DAY.z, DAY.x), E1 = Math.asin(MOON.y)
-let A1 = Math.atan2(MOON.z, MOON.x)
+let E0 = Math.asin(DAY.y), A0 = Math.atan2(DAY.z, DAY.x), A1 = Math.atan2(MOON.z, MOON.x)
+const E1 = Math.asin(MOON.y)
 while (A1 > A0) A1 -= Math.PI * 2 // (the short way round: through the south)
 if (A0 - A1 > Math.PI) A1 += Math.PI * 2
 const LOW = -0.12

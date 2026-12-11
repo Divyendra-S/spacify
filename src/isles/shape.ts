@@ -596,6 +596,18 @@ export const REGIONS: Region[] = [
   { id: 'lake', name: 'Mirrormere', x: LAKE.x, z: LAKE.z, half: 140, n: 1024, spawn: LAKE_SPAWN },
 ]
 /** The region a place is in (the nearest's middle). */
+/** Is a place (camera-relative xz: the eye's added back) in another region than the eye's (uHere, its index)? Each
+ * region is a world apart (AGENTS.md "The Isles"): another's isn't drawn, the draws they share (the isles' material,
+ * the falls) told so here, per vertex. */
+export const AWAY_GLSL = /* glsl */ `
+  uniform float uHere;
+  uniform vec3 uEye;
+  bool away(vec2 p) {
+    vec2 xz = p + uEye.xz;
+    vec4 d = vec4(${REGIONS.map(r => `distance(xz, vec2(${r.x.toFixed(1)}, ${r.z.toFixed(1)}))`).join(', ')});
+    return dot(d, vec4(equal(vec4(0.0, 1.0, 2.0, 3.0), vec4(uHere)))) > min(min(d.x, d.y), min(d.z, d.w)) + 0.5;
+  }
+`
 export function regionOf(x: number, z: number) {
   let best = REGIONS[0], bd = Infinity
   for (const r of REGIONS) {

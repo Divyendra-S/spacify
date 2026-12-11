@@ -11,7 +11,7 @@ import { Perf } from '../perf'
 import { sound } from '../audio/sound'
 import { type Person } from '../city/folk'
 import { Fireworks, Sparks } from '../fx/fireworks'
-import { SUN, dusk } from './look'
+import { SUN, dusk, isleUniforms } from './look'
 import { BARGE, BRIDGES, FAR, FROST, GROVE, HALO, HAVEN, JETTY, LAKE, LAKE_W, OUTFLOW, POND, REGIONS, SCOPE, SKIES, SPOUT, SQUARES, STARS, STREAM, TENT, bakeMap, boxes, deckAt, discs, groundY, inIsle, mapAt, regionOf, useRegion, type Region } from './shape'
 import type { Level } from '../people/walker'
 import { Kit, S, buildLand, isleMaterial } from './land'
@@ -20,7 +20,7 @@ import { buildFlora } from './flora'
 import { REFLECT, buildWater } from './water'
 import { buildSky } from './sky'
 import { buildLife } from './life'
-import { MOON, PLANET, nightPalette, nightUniforms, setNight } from './night'
+import { MOON, PLANET, nightPalette, nightUniforms, setMood, setNight } from './night'
 import { ISLE_CAST as CAST, IsleFolk, isleCastIndex, loadIsleFolk, rememberIsle } from './folk'
 import { buildRain } from './rain'
 import { makeAtlas } from './atlas'
@@ -64,7 +64,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const life = buildLife(v.glows, [v.fireAt, ...v.fires])
   const rain = buildRain()
   const lands = land.regions
-  root.add(land.far, ...lands.flatMap(r => [r.near, r.lo]), ...villages, ...cloths, sails, boat, ship, ...orrery, flora.group, water.pond, water.lake, water.falls, sky.sea, sky.cloud, sky.beams, sky.sweep, life.group)
+  root.add(land.far, ...lands.map(r => r.near), ...villages, ...cloths, sails, boat, ship, ...orrery, flora.group, water.pond, water.lake, water.falls, sky.sea, sky.cloud, sky.beams, sky.sweep, life.group)
   scene.add(sky.dome, rain)
   for (const m of [...lands.map(r => r.near), ...villages, ...cloths, sails, boat, ship]) castShadows(m)
   // (what the mirror sees: by the pond, the village; by Mirrormere, its own; swapped as you cross over)
@@ -147,7 +147,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   renderer.setRenderTarget(null)
   // (and every region's map and meshes go to the GPU now, not the first time you travel there)
   for (const r of REGIONS) renderer.initTexture(r.tex!)
-  const everywhere = [...lands.flatMap(l => [l.near, l.lo]), ...villages, ...cloths, ship, water.lake]
+  const everywhere = [...lands.map(l => l.near), ...villages, ...cloths, ship, water.lake]
   for (const m of everywhere) (m.visible = true), (m.frustumCulled = false)
   composer.render(0)
   for (const m of everywhere) m.frustumCulled = true
@@ -157,14 +157,26 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
   // ---- the page
   $('loadtext').textContent = ''
-  const hour = () => (rainTo ? 'a shower' : nightK > 0.75 ? 'a clear night' : nightK > 0.2 ? 'sunset' : 'an hour before sunset')
+  // each region a world of its own (AGENTS.md "The Isles"): only the one you're in is drawn (its meshes shown, and the
+  // draws they share told by uHere), under its own day (night.ts' setMood); between them, a wall of cloud
+  let here = REGIONS[0]
+  const own: THREE.Object3D[][] = REGIONS.map((r, i) => [lands.find(l => l.region === r)!.near, villages[i], cloths[i]])
+  own[0].push(sails, boat, ...orrery, water.pond, sky.sweep, sky.beams)
+  own[3].push(water.lake)
+  own.forEach((ms, k) => ms.forEach(m => (m.visible = k === 0)))
+  const DAYS = ['an hour before sunset', 'a cold clear morning', 'a bright afternoon', 'noon on the lagoon']
+  const HELLO = ['the village above the clouds', 'snow, a lodge round its fire and a hot spring, under the peak', 'a harbour town of airships', 'a lagoon of houseboats under the falls']
+  const veil = $('veil')
+  let veilK = 0
+  const hour = () => (rainTo ? 'a shower' : nightK > 0.75 ? 'a clear night' : nightK > 0.2 ? 'sunset' : DAYS[REGIONS.indexOf(here)])
   let titleWas = ''
   const titled = () => {
     const t = hour()
-    if (t !== titleWas) (titleWas = t), ($('title').innerHTML = `<b>THE ISLES</b><span>above the clouds · ${t}</span>`)
+    if (t + here.id !== titleWas) (titleWas = t + here.id), ($('title').innerHTML = `<b>${here.name.toUpperCase()}</b><span>the isles · ${t}</span>`)
   }
   // day and night (N), a shower (R), the hours going by (T): buttons, top right
   let nightTo = 0, nightK = 0, rainTo = 0, rainK = 0, rainT = 0, bow = 0, cycle = false, cycleT = 0
+  const light = () => (setNight(cycle ? nightK : nightK * nightK * (3 - 2 * nightK), rainK), shadows.aim())
   const bar = document.createElement('div')
   bar.id = 'isbtns'
   bar.className = 'hud'
@@ -409,7 +421,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const BAND_BARGE = { x: BARGE.x0 + 3, z: BARGE.z1 - 3 }
   const TEMPLE = FAR.find(s => s.ruin === 'temple')!
   let gateSide = 0
-  let here = REGIONS[0], startedAt = performance.now() / 1000
+  let startedAt = performance.now() / 1000
   const FROST_C = REGIONS[1]
   // the airship that goes round the regions: a loop through the three, high over the clouds
   const route = new THREE.CatmullRomCurve3([[120, 110, 160], [HAVEN.x - 100, 100, HAVEN.z - 150], [HAVEN.x + 180, 110, HAVEN.z + 20], [HAVEN.x + 20, 120, HAVEN.z + 200], [250, 140, 520], [-350, 130, 300], [FROST.x - 100, 150, FROST.z + 260], [FROST.x - 230, 170, FROST.z - 60], [FROST.x + 20, 180, FROST.z - 260], [-150, 140, -300]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'centripetal')
@@ -541,12 +553,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     else bow = Math.max(0, bow - dt / (rainTo ? 2 : 50))
     nightUniforms.uBow.value = bow * (1 - ss(0.2, 0.4, nightK)) * (1 - rainK)
     const skyKey = nightK * 1000 + rainK
-    if (skyKey !== lastSky) {
-      lastSky = skyKey
-      const kk = cycle ? nightK : nightK * nightK * (3 - 2 * nightK)
-      setNight(kk, rainK)
-      shadows.aim()
-    }
+    if (skyKey !== lastSky) (lastSky = skyKey), light()
     titled()
     const night = nightUniforms.uNight.value
 
@@ -579,14 +586,28 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     const reg = regionOf(camWorld.x, camWorld.z)
     if (reg !== here) {
       here = reg
+      const i = REGIONS.indexOf(reg)
       useRegion(reg)
+      isleUniforms.uHere.value = i
+      own.forEach((ms, k) => ms.forEach(m => (m.visible = k === i)))
+      setMood(i)
+      light()
+      spells.say(`<b>${reg.name}</b> ${HELLO[i]}`, 4)
       for (const m of pondSees) m.layers[reg.id === 'lake' ? 'disable' : 'enable'](REFLECT)
       for (const m of lakeSees) m.layers[reg.id === 'lake' ? 'enable' : 'disable'](REFLECT)
     }
-    for (const l of lands) {
-      const near = Math.hypot(camWorld.x - l.region.x, camWorld.z - l.region.z) < 420
-      l.near.visible = near
-      l.lo.visible = !near
+    // (the wall of cloud: the air thickens as you come up to it, and in it the view goes white; the next region is
+    // swapped in there, unseen)
+    {
+      let d1 = Infinity, d2 = Infinity, a = here, b = here
+      for (const r of REGIONS) {
+        const d = Math.hypot(camWorld.x - r.x, camWorld.z - r.z)
+        if (d < d1) (d2 = d1), (b = a), (d1 = d), (a = r)
+        else if (d < d2) (d2 = d), (b = r)
+      }
+      const edge = (d2 * d2 - d1 * d1) / (2 * Math.hypot(a.x - b.x, a.z - b.z)), k = 1 - ss(3, 26, edge)
+      if (Math.abs(k - veilK) > 0.004 || (k === 0) !== (veilK === 0)) (veilK = k), (veil.style.opacity = k.toFixed(3))
+      airUniforms.uAirK.value = 0.0011 + 0.02 * (1 - ss(3, 90, edge)) ** 2
     }
     // the old temple's gate: walk through it and it takes you to one of the map's stops (never back to itself)
     {
@@ -635,7 +656,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
         embers.spark(st.x + Math.cos(a) * r, st.y + 0.1, st.z + Math.sin(a) * r, (Math.random() - 0.5) * 0.3, 0.5 + Math.random() * 0.4, (Math.random() - 0.5) * 0.3, 2.5 + Math.random() * 2, 0.45 + Math.random() * 0.35, 4, STEAM, (0.1 + Math.random() * 0.08) * (1 - 0.6 * night))
       }
       // Mirrormere's falls: mist boiling up where each lands, spray thrown out; the spout's jet
-      if (Math.abs(LAKE.x - camWorld.x) + Math.abs(LAKE.z - camWorld.z) < 400) {
+      if (here.id === 'lake') {
         for (let i = 0; i < 3; i++) {
           const f = feet[i]
           for (let k = 0; k < 2; k++) {
@@ -797,7 +818,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
     fish.msgT -= dt
     const sayNow = talkWith ? '' : fish.msgT > 0 ? fish.msg
-      : !atlas.used && time - startedAt < 90 ? 'Snowy Frostpeak (north-west), the town of Haven (south-east) and the lake isle of Mirrormere (south-west) are on the horizon; people live on the isles round you too. &nbsp;<kbd>M</kbd> map and travel'
+      : !atlas.used && time - startedAt < 90 ? 'Past the walls of cloud are three more worlds: snowy Frostpeak (north-west), Haven (south-east) and Mirrormere (south-west). Fly there, or &nbsp;<kbd>M</kbd> map and travel'
       : scope.on ? (nightK > 0.6 ? `<kbd>A</kbd><kbd>D</kbd> ${scope.target ? 'the moon' : 'the ringed planet'} &nbsp;` : 'the ringed planet &nbsp;') + '<kbd>E</kbd> step back'
       : fish.state === 3 ? '<kbd>Q</kbd> strike!'
       : fish.state === 2 || fish.state === 1 ? 'waiting for a bite… &nbsp;<kbd>Q</kbd> reel in'
@@ -813,7 +834,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // (at the telescope on the moon: stopped down, so its seas show)
     const moonScope = scope.on && scope.target ? scope.k : 0
     finish.uniforms.toneMappingExposure.value = (1.0 + 0.35 * night) * (1 - 0.72 * moonScope)
-    sky.beams.visible = sky.sweep.visible = !scope.on
+    sky.beams.visible = sky.sweep.visible = !scope.on && here === REGIONS[0]
     finish.uniforms.uLook.value = 1
     finish.uniforms.sunSeen.value = 0
     _v.copy(SUN).applyQuaternion(_q.copy(camera.quaternion).invert())

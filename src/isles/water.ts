@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { LIT_GLSL, SKY_GLSL, litUniforms } from './look'
 import { NIGHT_GLSL, atNight } from './night'
-import { CRATER_GLSL, FAR, HALO, HUB, LAKE, LAKE_W, MAPPED, MAP_GLSL, OUTFLOW, POND, SKIES, SPOUT, STREAM, inIsle, mapU, rimAt, rng, skyLip, topOf } from './shape'
+import { AWAY_GLSL, CRATER_GLSL, FAR, HALO, HUB, LAKE, LAKE_W, MAPPED, MAP_GLSL, OUTFLOW, POND, SKIES, SPOUT, STREAM, inIsle, mapU, rimAt, rng, skyLip, topOf } from './shape'
 
 // Water on the Isles (AGENTS.md "The Isles"), after water-world by Techartist (MIT, LICENSES/water-world.txt): the
 // pond and the stream out of it are one flat sheet at the water's level, drawn where the ground (the map) is under it.
@@ -364,6 +364,7 @@ export function buildWater() {
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
       vertexShader: /* glsl */ `
+        ${AWAY_GLSL}
         attribute float aDown;
         varying vec2 vUv;
         varying float vDown;
@@ -372,6 +373,7 @@ export function buildWater() {
           vUv = uv;
           vDown = aDown;
           vec4 w = modelMatrix * vec4(position, 1.0);
+          if (away(w.xz)) { gl_Position = vec4(0.0, 0.0, -2.0, 1.0); return; }
           vPos = w.xyz;
           gl_Position = projectionMatrix * viewMatrix * w;
         }`,

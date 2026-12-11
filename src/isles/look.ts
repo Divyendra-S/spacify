@@ -23,6 +23,7 @@ export const isleUniforms = {
   uHorizonSun: { value: lin('#ffcaa0', 1.06 * K) },
   uGlow: { value: lin('#ffcf9a', 1.3 * K) },
   uBelow: { value: lin('#b99ad4', 0.74 * K) },
+  uHere: { value: 0 }, // the eye's region (REGIONS' index): only it is drawn (shape.ts' AWAY_GLSL)
 }
 
 /** Set the light (the dome's uniforms, which the figure reads too) and bake the noise. */

@@ -169,12 +169,14 @@ const PEOPLE: Spec[] = [
   })),
   // the village's wardens, out of sight till they're taken on at the guard post (heist.ts): either side of the
   // shrine, looking out; in a raid they go for the raiders (watch.ts)
+  // the master-at-arms, in the square's west side (between its benches): your lessons, contracts, knives (missions.ts)
+  { name: 'Dorran', look: 'elder', hue: 4.3, home: face(PLAZA.x - 5.2, PLAZA.z + 1.0, PLAZA.x, PLAZA.z), job: 'trainer' },
   { name: 'Garth', look: 'ranger', hue: 2.2, home: face(SHRINE.x - 3.4, SHRINE.z + 0.2, SHRINE.x - 12, SHRINE.z + 0.2), job: 'warden' },
   { name: 'Tilda', look: 'huntress', hue: 2.2, home: face(SHRINE.x + 3.4, SHRINE.z - 0.6, SHRINE.x + 12, SHRINE.z - 0.6), job: 'warden' },
 ]
-const JOB_NAME: Record<string, string> = { swim: 'swimming', fisher: 'fisher', miller: 'miller', keeper: 'lighthouse keeper', stall: 'stallholder', music: 'musician', lodge: 'keeps the lodge', bathe: 'in the hot spring', skate: 'skater', chop: 'woodcutter', lookout: 'weather-watcher', play: 'child', guard: 'guard', shepherd: 'shepherd', tinker: 'tinker', pick: 'fruit picker', patrol: 'on patrol', champion: 'champion of the watch', captain: 'harbour master', raider: 'raider', warden: 'warden of the village', haul: 'dockhand', sweep: 'sweeper', read: 'reader', tavern: 'tavern keeper' }
+const JOB_NAME: Record<string, string> = { swim: 'swimming', fisher: 'fisher', miller: 'miller', keeper: 'lighthouse keeper', stall: 'stallholder', music: 'musician', lodge: 'keeps the lodge', bathe: 'in the hot spring', skate: 'skater', chop: 'woodcutter', lookout: 'weather-watcher', play: 'child', guard: 'guard', shepherd: 'shepherd', tinker: 'tinker', pick: 'fruit picker', patrol: 'on patrol', champion: 'champion of the watch', captain: 'harbour master', raider: 'raider', warden: 'warden of the village', trainer: 'master-at-arms', haul: 'dockhand', sweep: 'sweeper', read: 'reader', tavern: 'tavern keeper' }
 // who stays put at night (the rest gather: the village's fire, Frostpeak's, Haven's fountain)
-const STAY = new Set(['keeper', 'bathe', 'guard', 'patrol', 'champion', 'lodge', 'skate', 'raider', 'warden'])
+const STAY = new Set(['keeper', 'bathe', 'guard', 'patrol', 'champion', 'lodge', 'skate', 'raider', 'warden', 'trainer'])
 const GATHER: Record<Place, { x: number; z: number; r: number; dr: number }> = {
   home: { x: FIRE.x, z: FIRE.z, r: FIRE.r + 0.2, dr: 0.9 },
   frost: { x: FROST_SQ.x, z: FROST_SQ.z, r: 2.3, dr: 0 },
@@ -359,6 +361,18 @@ export class IsleFolk {
       if (!n++) this.say(p, pick(float ? FLOATING : FLUNG), true)
     }
     return n
+  }
+
+  /** One of them sent flying at (vx, vy, vz) m/s (combat.ts: pulled off a ledge, kicked over an edge). */
+  fling(p: Person, vx: number, vy: number, vz: number) {
+    const w = this.who[this.people.indexOf(p)]
+    if (!w) return
+    this.launch(w)
+    p.vel.set(vx, vy, vz)
+  }
+  /** Is this one a child? (nobody fights them) */
+  kid(p: Person) {
+    return !!this.who[this.people.indexOf(p)]?.spec.kid
   }
 
   /** A vortex at c (spells.ts): everyone within r is dragged in, round and round, held up in the air. */

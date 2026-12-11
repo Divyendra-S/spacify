@@ -250,6 +250,64 @@ class Sound {
     this.burst(this.ctx.currentTime, 0.22, 'bandpass', 600, 2400, 2.5, 0.35, 0.06)
   }
 
+  /** A fist or a foot through the air: shorter and lower than a blade's. */
+  whiff(power = 0.5): void {
+    if (!this.ctx || this.muted) return
+    this.burst(this.ctx.currentTime, 0.12 + 0.08 * power, 'bandpass', 400, 1200, 1.8, 0.25 + 0.2 * power, 0.03)
+  }
+
+  /** A fist or a foot landing (isles/combat.ts): the body's thump under a slap of skin and cloth; harder, deeper. */
+  punch(power = 0.5): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.85 + Math.random() * 0.3, v = 0.5 + 0.5 * clamp01(power)
+    this.tone(t, 0.16 + 0.1 * v, 'sine', 140 * r, 45, 0.55 * v, 0.002)
+    this.burst(t, 0.07, 'bandpass', 1800 * r, 900, 1.1, 1.3 * v, 0.001)
+    this.burst(t, 0.2 * v, 'lowpass', 420 * r, 120, 0.9, 1.1 * v, 0.002)
+  }
+
+  /** A blade going in: a short, wet tearing and the body's thump. */
+  stab(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.9 + Math.random() * 0.2
+    this.burst(t, 0.09, 'bandpass', 2600 * r, 1400, 3, 0.9, 0.002)
+    this.burst(t + 0.03, 0.18, 'bandpass', 700 * r, 300, 2.2, 0.8, 0.01)
+    this.tone(t, 0.18, 'sine', 110 * r, 55, 0.4, 0.003)
+  }
+
+  /** A sword's blow landing: steel through cloth, and the thump. */
+  cut(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.9 + Math.random() * 0.2
+    this.burst(t, 0.14, 'bandpass', 1900 * r, 700, 1.6, 1.0, 0.002)
+    this.tone(t, 0.22, 'sine', 120 * r, 50, 0.45, 0.003)
+    this.tone(t, 0.12, 'triangle', 1300 * r, 1200 * r, 0.03, 0.002)
+  }
+
+  /** A blow caught on a forearm or a guard: dull, short. */
+  block(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime, r = 0.9 + Math.random() * 0.2
+    this.burst(t, 0.06, 'bandpass', 1100 * r, 800, 1.5, 0.7, 0.001)
+    this.tone(t, 0.08, 'sine', 220 * r, 150, 0.25, 0.002)
+  }
+
+  /** A fight's end for someone: a deep hit under it all. */
+  finish(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.tone(t, 0.6, 'sine', 70, 32, 0.6, 0.004)
+    this.burst(t, 0.35, 'lowpass', 300, 80, 0.8, 0.9, 0.004)
+    this.tone(t + 0.02, 0.5, 'triangle', 196, 98, 0.05, 0.01, 900)
+  }
+
+  /** A smoke bomb bursting: a pop and a long hiss. */
+  smoke(): void {
+    if (!this.ctx || this.muted) return
+    const t = this.ctx.currentTime
+    this.burst(t, 0.12, 'lowpass', 700, 200, 0.7, 1.4)
+    this.burst(t + 0.05, 2.4, 'highpass', 3000, 1200, 0.6, 0.35, 0.2)
+  }
+
   warn(): void {
     if (!this.ctx || this.muted) return
     const t = this.ctx.currentTime

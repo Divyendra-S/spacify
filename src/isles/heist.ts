@@ -93,6 +93,10 @@ export class Heist {
   private readonly coffer: THREE.Mesh
   private readonly sack: THREE.Mesh
   prompt = ''
+  /** missions.ts: a goal of its own, shown in place of the heist's (the lessons, before the story); and a line under
+   * it (a contract) */
+  lead = ''
+  also = ''
 
   constructor(private readonly folk: IsleFolk, private readonly watch: Watch, boxes: Box[], material: THREE.Material) {
     try {
@@ -359,6 +363,39 @@ export class Heist {
     return false
   }
 
+  /** How far the story's come (missions.ts's journal): each town's shard home, the stone whole, everything built. */
+  get story() {
+    return { haven: this.stage === DONE, frost: this.rivals[0]?.state === 2, lake: this.rivals[1]?.state === 2, whole: this.whole, built: this.built === (1 << this.builds.length) - 1 }
+  }
+  /** Coins paid (a contract, the lessons): home at once. */
+  pay(n: number) {
+    this.coins += n
+    this.save()
+  }
+  /** Where the story's next step is (missions.ts's marker): the shrine, Brandt, the belfry, a champion or a shard, the
+   * runner in a raid, a plot to build. False if there's nowhere. */
+  aim(P: THREE.Vector3, out: THREE.Vector3) {
+    if (this.raidT >= 0) {
+      const c = this.carrier
+      return c ? (out.set(c.pos.x, c.pos.y + 2.4, c.pos.z), true) : (out.copy(this.shrine).setY(this.shrine.y + 1.5), true)
+    }
+    if (this.stage === -1 || this.stage === HOME || this.rivals.some(r => r.state === 1)) return out.copy(this.shrine).setY(this.shrine.y + 1.5), true
+    if (this.stage === KEY && this.brandt) return out.set(this.brandt.pos.x, this.brandt.pos.y + 2.4, this.brandt.pos.z), true
+    if (this.stage === SHARD) return out.copy(this.belfry).setY(this.belfry.y + 0.5), true
+    let best = Infinity
+    for (const r of this.rivals) {
+      if (r.state) continue
+      const c = r.champ && !this.watch.isDown(r.champ) ? r.champ.pos : r.at, d = Math.hypot(c.x - P.x, c.z - P.z)
+      if (d < best) (best = d), out.set(c.x, c.y + 2.4, c.z)
+    }
+    if (best < Infinity) return true
+    for (let i = 0; i < this.builds.length; i++) {
+      const b = this.builds[i], d = Math.hypot(b.x - P.x, b.z - P.z)
+      if (!(this.built & (1 << i)) && d < best) (best = d), out.set(b.x, b.sign.position.y + 1.5, b.z)
+    }
+    return best < Infinity
+  }
+
   /** Beaten, or into the clouds: what you carried is gone, the shard's back where it was, and the wards are lit. */
   lose() {
     this.carried = 0
@@ -548,7 +585,8 @@ export class Heist {
       : this.stage === DONE && this.built !== (1 << this.builds.length) - 1 ? 'Build the village up with Haven\'s coins: E at a plot round the square or by the bridges'
       : ''
     const coins = this.carried || this.coins ? `<span>${this.carried ? `${this.carried} coins on you · ` : ''}${this.coins} at home</span>` : ''
-    const text = goal ? `<b>${this.raidT >= 0 ? 'RAID' : r1 ? r1.name.toUpperCase() : this.stage < DONE ? 'HAVEN' : left ? 'THE SKYSTONE' : 'HOME'}</b>${goal}${coins}` : ''
+    const head = this.lead && this.raidT < 0 ? this.lead : goal ? `<b>${this.raidT >= 0 ? 'RAID' : r1 ? r1.name.toUpperCase() : this.stage < DONE ? 'HAVEN' : left ? 'THE SKYSTONE' : 'HOME'}</b>${goal}` : ''
+    const text = head || this.also ? `${head}${this.also ? `<em>${this.also}</em>` : ''}${coins}` : ''
     if (text !== this.objShown) (this.objShown = text), (this.obj.innerHTML = text)
   }
 

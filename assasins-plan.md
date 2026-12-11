@@ -320,6 +320,26 @@ Step 1 comes first on purpose: if moving doesn't feel good, nothing built on it 
     did, and the gates already hold the ways), lanterns (the square has its lantern posts, and the watchtower already
     marks raiders), and raids that the wardens and traps defend while you're away (today a raid needs you home).
 
+- **Fights and missions, redone (2026-12-11).** Played, the game had no point and no weight: one sword, one takedown,
+  no fists, nothing to tell you what to do, and a blow given or taken meant little. Now:
+  - Fighting is its own system (`combat.ts`) on 59 new Mixamo clips (punches, kicks, hit reactions, knockdowns,
+    getting up, deaths, blocks, side steps, and seven takedowns authored as pairs: strangle, assassinate, brutal,
+    uppercut, throw, slam, sword kill). Six weapons, switched with 1–6 or the wheel: fists (combos, knockouts), the
+    wrist blade (quiet kills from behind, above, a ledge, a crowd, two at once), the sword, throwing knives, smoke
+    bombs, magic. A click strikes, a right-click kicks through a guard or counters a white flash, Space jumps back
+    from an orange one. Guards block a third blow in a row and swing back, so clicking on and on loses.
+  - Weight: hit-stop, camera shake, sparks, knockback, reactions by where the blow lands, a health bar over whoever's
+    in the fight, your own health bar, and being knocked down; a kill starts a streak (the next falls to one blow).
+    Bodies can be searched for coins.
+  - What to do: a first-time card, then Dorran in the village square trains you in five lessons (combo, guard
+    break, counter, takedown, a bout), then gives contracts (eleven, paid in coins) alongside the skystone's story;
+    the objective line, markers to the next place or target, and a journal (J).
+  - Tested in the browser: the five lessons, a takedown from behind in Haven, searching the body, a sword fight with
+    the whole watch (idle, they hurt you fast; fighting, you win only by reading them), knives, smoke, taking a
+    contract. 60 fps, 39 programs.
+  - Left: guards patrol alone, so a fight is often one at a time while the rest sprint in; groups of three on patrol
+    would make fights bigger. Hit reactions to kicks from behind, carrying bodies, a lock-on camera.
+
 ## Open questions
 
 - ~~Clips the free sets don't have~~: answered, Mixamo (see "Progress").

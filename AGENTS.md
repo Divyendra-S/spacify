@@ -68,8 +68,10 @@ are 65 shader programs, and none compile after load. Check new work against thos
   night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (who you can be, and the villagers;
   their models are `people/`), `talk.ts` (what they say, and answers to what you say), `regions.ts` (Frostpeak's,
   Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic),
-  `watch.ts` (the rival towns' guards: what they see of you, and what they do about it), `heist.ts` (the heists:
-  Haven's key, the three shards, wards, purses, the village built up with them, and the raids on it).
+  `watch.ts` (the rival towns' guards: what they see of you, and where they go), `combat.ts` (every fight: your
+  weapons, blows, counters, kills and takedowns, who swings when, health), `missions.ts` (Dorran's training, his
+  contracts, the journal, the markers), `heist.ts` (the heists: Haven's key, the three shards, wards, purses, the
+  village built up with them, and the raids on it).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -281,7 +283,7 @@ v2.2.1 or earlier, never its art). Outside, Vesk stays airless.
 - On the Isles the figures move by motion capture instead (`Suit.moves`, `moves.ts`; the gait is still what flies,
   casts and waves). The clips are Mixamo's (`LICENSES/mixamo.txt`), sampled by `scripts/moves.mjs` from FBX files
   that stay off the repo (`scripts/moves.json` names them, trims them and says which loop) into one file,
-  `src/isles/people/moves.bin` (about 0.75 MB): each bone's world turn per frame, in the figure's frame, as Int16.
+  `src/isles/people/moves.bin` (88 clips, about 2.5 MB): each bone's world turn per frame, in the figure's frame, as Int16.
   `dress()` maps them onto a figure by their rest poses (its limbs straightened as for the gait). Standing, walking,
   jogging, running and sprinting blend by speed, each played at the rate that keeps its feet from sliding (one phase
   for all, from the left heel's strike: footsteps fall on the strikes); the jump's clip follows the jump's arc by how
@@ -376,8 +378,8 @@ Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9.
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
 with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: ⇧ held runs free (climbs,
-hangs, vaults: see below); E talks, takes, builds, boards the boat or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
-slams; Z senses Haven's guards through walls (by a guard, a click strikes or takes them down, a right-click parries, Space jumps back); N night, R rain, T lets time pass (also buttons); M the map; K sound.
+hangs, vaults: see below); E talks, takes, searches, builds, boards the boat or looks through the telescope; Q fishes (anywhere else, blinks); 1–6 or the wheel picks a weapon (fists, the wrist blade, the sword, knives, smoke, magic: with magic, a click casts a spell and the wheel picks one); a click strikes, a right-click counters or kicks, Space in a fight jumps back; X
+slams; Z senses the guards through walls; J the journal; N night, R rain, T lets time pass (also buttons); M the map; K sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
   walker's `groundY` (and the bridges' decks, `deckAt()`), the meshes and a baked map per region (`REGIONS`: height,
@@ -522,16 +524,35 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   'champion' job: six blows, blocks half) by its shard. Only the town you're in has its watch; the rest stand down,
   and notoriety is kept a town each. Frostpeak's frozen pond is loud underfoot; in Mirrormere's water, swimming,
   you're hard to see.
-- Fights (`watch.ts`, the walker's `perform()`: a clip played where you stand): a click by a guard who hasn't seen you
-  (or has their back to you) is a silent takedown with a hidden blade (two side by side at once; in the air over one,
-  as you land); otherwise a blow of your sword (it's out only in a fight). Swords are one `Kit` mesh (the village's
-  material, no new program), a copy hung from each guard's right hand bone and yours (`grip()`: across the palm, from
-  the finger bones). The nearest guard comes in to fight (two at three stars), the rest hold off; each blow's clip has
-  the moment it lands (`BLOW`): the meter flashes white before a light one (a right-click then parries it and they reel:
-  one blow and they're down) and orange before a heavy one (it can't be parried: Space jumps back from it). Three blows
-  put a guard down; they may block one. The fallen lie where they fell (`IsleFolk.knock`) till the watch resets (you
-  leave Haven, or wake), and a guard who sees one raises the alarm and searches there. Loud spells in Haven bring the
-  whole watch at three stars (`spells.onCast`); time stopped stops them, and a pixie is hard to see.
+- Fights (`combat.ts`; `watch.ts` only sees and steers, through the `Eyes` it gives combat). Everyone who can be hit
+  is a `Fighter` (a side: the watch and raiders, your wardens, villagers, Dorran sparring), with health, a bar over
+  the head while it matters (`.hpb`: white before a blow you can counter, orange before one you can't, blue when
+  their guard's up, yellow reeling), and the clips they play carried where they stand. Six weapons (`#arms`, 1–6 or
+  the wheel): fists (a chain of jab, cross, hook, uppercut; knockouts, not kills), the wrist blade (quiet kills:
+  from behind, from above, off a ledge, two side by side, out of a crowd; in a fight, stabs), the sword (slashes),
+  throwing knives and smoke bombs (stocks: Dorran refills them), and magic (the spells). A click is the next blow
+  of the weapon's chain at whoever's most in front of you (a lunge closes the gap); right-click is a kick, which
+  breaks a guard's guard (they reel: anything lands), or, on a white flash, a counter (fists or a champion: a throw;
+  a blade: a kill). Space on an orange flash jumps back. A guard catches a third blow in a row and swings back at
+  once, so a fight is read, not clicked through. Takedowns and kills are pairs of clips authored together on
+  Mixamo (the `_a`/`_v` clips in `moves.json`: strangle, assassinate, brutal, uppercut, throw, slam, sword kill),
+  the victim placed from the pair's own start (`PAIR`). A kill starts a streak: for 2.6 s the next foe falls to one
+  blow. Hits stop the clock for a few frames (`timeScale()`), shake the camera, throw sparks and knock the hit one
+  back; your blows hurt the guards, theirs knock you about or down (`fly_back`, then up again). E by a body
+  searches it (coins). Swords and knives are `Kit` meshes (the village's material, no new program) hung from a hand
+  bone (`grip()`). The nearest guards come in to fight (two at three stars), the rest circle; from afar they
+  sprint. The fallen lie where they fell (`IsleFolk.knock`) till the watch resets (you leave the town, or wake), and
+  a guard who sees one raises the alarm and searches there. Loud spells in Haven bring the whole watch at three
+  stars (`spells.onCast`); time stopped stops them, and a pixie is hard to see. Smoke blinds and dazes all within
+  5.5 m and hides you from the watch.
+- Training and contracts (`missions.ts`; saved in `localStorage` `ll-isle-missions`): the first time, a card says
+  what this place is and what to do; Dorran, master-at-arms in the square (a gold marker), teaches five lessons in
+  turn (a combo, a kick through a guard, a counter, a takedown from behind, a bout), each a mode of his sparring
+  (`Combat.sparWith`), and pays 20 coins and a belt of knives and smoke. After that, E by him gives a contract (one
+  at a time, eleven in all: knock out a guard with fists, a quiet takedown, a marked guard in each town (a red
+  marker), death from above, knives, three in one fight, two at once, off an edge, a streak), each with its pay. The
+  objective line shows the heist's step and the contract under it (`Heist.also`); markers (`.wp`) point the way,
+  held to the screen's edge when off it. J opens the journal: the story so far, the contract, how to fight.
 - Haven's heist (`heist.ts`; saved in `localStorage` `ll-isle-heist`): E at the village's shrine tells it (the
   skystone stolen and broken in three). Lift the belfry's key from Brandt, captain of the watch (E from behind him
   unseen, or off him once he's down: `Watch.canLift`), climb the clock tower into its belfry (its colliders leave it
@@ -577,7 +598,8 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
 pass (the frame, its mirror, both cascades): 111–120 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
   so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
   A raid in the village, the raiders and both wardens fighting, by day or night: 60 fps, no frame over 17 ms,
-  109–117 draws over every pass, 4.5–4.7M triangles, the same 39 programs.
+  109–117 draws over every pass, 4.5–4.7M triangles, the same 39 programs. A fight with Haven's whole watch: 60 fps,
+  80–113 draws, 3.4–4.6M triangles, 39 programs, 0–4 frames in 600 over 17 ms.
 
 ### Per-frame code
 

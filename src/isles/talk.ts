@@ -126,6 +126,7 @@ const BIO: Record<string, [string, string[]]> = {
   Pebble: ['Pebble. Minnow cheats.', ['She pushes off the boats. That is cheating.', 'I swam down to the lights once. They hum. Like a cat.']],
   Willa: ['Willa. I swim lengths. Every morning, every evening.', ['One hundred lengths. Or until the fish get bored of me.', 'The water is warmest under the falls. Strange, but true.']],
   Ferris: ['Ferris. I sweep the boardwalk.', ['Everything ends up on the boardwalk. Fish, mostly.', 'Mind the gap by the barge. People fall in. Daily.']],
+  Dorran: ['Dorran. I taught half the watch in Haven to hold a sword, before I came home. Now I teach you.', ['Fists first, then the blade. Watch their shoulders: a white flash, you turn it on them.', 'Never fight three at once if you can take one quietly first.', 'Orange is a blow you cannot turn. Jump back from it.']],
   Garth: ['Garth, warden of the village. Somebody has to mind the shrine now there is something on it.', ['They come at dusk, over the bridges. We will be ready.', 'Tilda is quicker. I am louder. It works.']],
   Tilda: ['Tilda. Warden. Garth and I keep the shrine.', ['Watch the bridges when the light goes. That is when they come.', 'Garth talks to the shrine when he thinks nobody is listening.']],
   Ione: ['Ione. I keep the lanterns at the old temple.', ['Walk through the gate. It takes you somewhere. Never the same place twice.', 'Nobody knows who built it. I like it that way.', 'The light over the gate has not gone out since before the village.']],

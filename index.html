@@ -87,6 +87,69 @@
       #pause { left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; cursor: pointer; text-align: center; background: #000a; border: 1px solid #ffffff33; border-radius: 6px; padding: 18px 30px; letter-spacing: 0.2em; font-size: 13px; text-transform: uppercase; z-index: 3; }
       #pause.off { pointer-events: none; }
       #pause small { display: block; margin-top: 8px; letter-spacing: 0.08em; text-transform: none; opacity: 0.7; font-size: 11px; }
+      /* the fights (src/isles/combat.ts): what you carry, your life, bars over heads, the mark, a streak */
+      body:not(.magic) #spells { display: none; }
+      body.magic #spells { bottom: 92px; }
+      #arms { left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; }
+      #arms button { pointer-events: auto; position: relative; width: 50px; height: 50px; font-size: 22px; color: #fff; background: #0006; border: 1px solid #ffffff33; border-radius: 11px; cursor: pointer; backdrop-filter: blur(4px); }
+      #arms button.on { border-color: #ffb347; background: #ffb34733; box-shadow: 0 0 16px #ffb34788; }
+      #arms kbd { position: absolute; top: 2px; left: 5px; font-size: 9px; opacity: 0.6; }
+      #arms i { position: absolute; bottom: 2px; right: 5px; font: 600 11px ui-monospace, monospace; font-style: normal; }
+      #arms button:nth-child(-n+3) i, #arms button:nth-child(6) i { display: none; }
+      #arms > div { position: absolute; bottom: 74px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; letter-spacing: 0.04em; transition: opacity 0.6s; opacity: 0; }
+      #arms > div b { letter-spacing: 0.18em; text-transform: uppercase; margin-right: 8px; color: #ffb347; }
+      #life { left: 50%; bottom: 76px; transform: translateX(-50%); width: 260px; height: 7px; background: #0008; border: 1px solid #ffffff40; border-radius: 4px; overflow: hidden; }
+      body.magic #life { bottom: 150px; }
+      body.magic #arms > div { bottom: 146px; }
+      #life div { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; }
+      #life div:first-child { background: #ffffffb0; }
+      #life div:last-child { background: linear-gradient(#ff6a5a, #c82a1e); transition: width 0.12s; }
+      #life.low { box-shadow: 0 0 12px #ff2a1a; animation: pulse 0.8s infinite alternate; }
+      @keyframes pulse { to { border-color: #ff4a3a; } }
+      .hpb { left: 0; top: 0; display: none; width: 70px; height: 5px; background: #000a; border: 1px solid #ffffff55; border-radius: 3px; }
+      .hpb span { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 10px; letter-spacing: 0.08em; white-space: nowrap; opacity: 0.85; }
+      .hpb b, .hpb i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; }
+      .hpb b { background: #ffffffa0; }
+      .hpb i { background: #e8382a; }
+      .hpb.champ { width: 100px; border-color: #ffd27a; } .hpb.champ span { color: #ffd27a; }
+      .hpb.ally i { background: #4ad07a; }
+      .hpb[data-t='1'] { border-color: #fff; box-shadow: 0 0 10px #fff, 0 0 22px #fff; }
+      .hpb[data-t='2'] { border-color: #ff8a1e; box-shadow: 0 0 10px #ff7a00, 0 0 22px #ff7a00; }
+      .hpb[data-t='3'] { border-color: #6ab4ff; box-shadow: 0 0 8px #3a8aff; }
+      .hpb[data-t='4'] { border-color: #ffe14a; } .hpb[data-t='4'] span::after { content: ' ✦ dazed'; color: #ffe14a; }
+      .hud.mark { left: 0; top: 0; display: none; font-size: 22px; filter: drop-shadow(0 0 6px #ffb347) drop-shadow(0 0 2px #000); animation: bob 0.6s infinite alternate ease-in-out; }
+      @keyframes bob { to { margin-top: -5px; } }
+      #streak { right: 8%; top: 42%; font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; opacity: 0; transition: opacity 0.3s; text-align: right; }
+      #streak b { display: block; font-size: 44px; letter-spacing: 0; color: #ffb347; text-shadow: 0 0 18px #ff7a00; }
+      /* what to do (src/isles/missions.ts): the card, the journal, banners, the markers */
+      #objective em { display: block; font-style: normal; margin-top: 3px; font-size: 11px; color: #ff9a8a; }
+      #objective kbd { padding: 0 4px; border: 1px solid #ffffff55; border-radius: 3px; font-size: 10px; }
+      #card { display: none; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(640px, 92vw); box-sizing: border-box; z-index: 6; pointer-events: auto; padding: 26px 30px 22px; border-radius: 14px; background: #fbf6e8f6; color: #2a2620; text-shadow: none; box-shadow: 0 20px 60px #000a; font: 15px/1.55 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
+      #card.on { display: block; }
+      #card h1 { margin: 0 0 12px; font-size: 26px; letter-spacing: 0.12em; text-transform: uppercase; color: #8a4a12; }
+      #card p { margin: 0 0 10px; }
+      #card .keys { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 16px 0; font-size: 12px; color: #5a5040; }
+      #card kbd, #journal kbd { padding: 0 5px; border: 1px solid #0003; border-radius: 3px; background: #fff8; font: 11px ui-monospace, monospace; }
+      #card .isbtn { color: #fff; background: #8a4a12; border-color: #8a4a12; font-size: 14px; padding: 8px 20px; }
+      #journal { display: none; right: 22px; top: 50%; transform: translateY(-50%); width: min(520px, 46vw); max-height: 86vh; overflow: auto; box-sizing: border-box; z-index: 5; pointer-events: auto; padding: 20px 24px; border-radius: 12px; background: #fbf6e8f4; color: #2a2620; text-shadow: none; box-shadow: 0 10px 40px #0008; font: 13px/1.5 ui-rounded, 'SF Pro Rounded', system-ui, sans-serif; }
+      #journal.on { display: block; }
+      #journal h2 { margin: 0 0 8px; font-size: 18px; letter-spacing: 0.14em; text-transform: uppercase; color: #8a4a12; }
+      #journal h3 { margin: 16px 0 6px; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #8a6a3a; }
+      #journal p { margin: 0 0 6px; padding-left: 22px; position: relative; color: #6a6050; }
+      #journal p i { position: absolute; left: 0; font-style: normal; }
+      #journal p b { display: block; color: #2a2620; }
+      #journal p.done { opacity: 0.55; } #journal p.now b { color: #b05a10; }
+      #journal .tw, #journal .to { padding: 0 5px; border-radius: 3px; color: #2a2620; background: #fff; box-shadow: 0 0 0 1px #0003, 0 0 6px #0002; } #journal .to { color: #fff; background: #ff8a1e; }
+      #journal small { opacity: 0.6; margin-left: 6px; }
+      #journal table { border-collapse: collapse; font-size: 12px; } #journal td { padding: 3px 8px 3px 0; vertical-align: top; } #journal td:first-child { white-space: nowrap; color: #8a6a3a; }
+      #banner { left: 50%; top: 24%; transform: translateX(-50%) scale(0.96); text-align: center; opacity: 0; transition: opacity 0.4s, transform 0.4s; }
+      #banner.on { opacity: 1; transform: translateX(-50%) scale(1); }
+      #banner b { display: block; font-size: 30px; letter-spacing: 0.3em; color: #ffd27a; text-shadow: 0 0 20px #ff8a1e, 0 2px 6px #000; }
+      #banner span { display: block; margin-top: 6px; font-size: 13px; letter-spacing: 0.08em; }
+      .wp { left: 0; top: 0; display: none; text-align: center; color: #ffd27a; font: 600 11px ui-monospace, monospace; text-shadow: 0 1px 3px #000; }
+      .wp i { display: block; margin: 0 auto 3px; width: 12px; height: 12px; border: 2px solid currentColor; transform: rotate(45deg); box-shadow: 0 0 8px currentColor; }
+      .wp.red { color: #ff6a5a; }
+      .wp.off i { width: 14px; height: 14px; border-left-color: transparent; border-bottom-color: transparent; box-shadow: none; }
       #reticle { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; border: 1px solid #ffffff66; z-index: 2; pointer-events: none; display: none; }
       body.manual #reticle { display: block; }
     </style>

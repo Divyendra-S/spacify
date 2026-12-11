@@ -531,8 +531,10 @@ export class Walker {
     d.fly = this.flyT
     d.flyFast = this.flyFast
     d.aim = this.aim
-    d.act = this.act
-    d.actT = this.actT
+    // (a fight's stance, standing still in one: isles/combat.ts)
+    const stand = !this.act && this.stance && this.grounded && this.mode === 'walk' && !this.flying && Math.hypot(this.vel.x, this.vel.z) < 0.6
+    d.act = stand ? this.stance : this.act
+    d.actT = stand ? (this.stanceT += dt) : this.actT
     d.anchor = this.anchored ? this.anchorAt : null
     this.suit.group.position.copy(d.pos)
     this.suit.group.rotation.set(0, this.yaw, 0)
@@ -585,11 +587,15 @@ export class Walker {
   private playRate = 1
   private playYaw = 0
   private lunge = 0
+  private side = 0
   private lungeT = 0
+  /** a clip held while you stand still in a fight (isles/combat.ts: the fists' or the sword's stance), or '' */
+  stance = ''
+  private stanceT = 0
   /** A clip played where you stand, at `rate` times its speed, facing `yaw` and carried `lunge` m/s forward (back, if
-   * less than 0) for its first `lungeT` s: a strike, a parry, a dodge, a blow taken (isles/watch.ts). False if you're
-   * not on foot. */
-  perform(act: string, yaw: number, rate = 1, lunge = 0, lungeT = Infinity) {
+   * less than 0) and `side` m/s to the right for its first `lungeT` s: a strike, a parry, a dodge, a blow taken
+   * (isles/combat.ts). False if you're not on foot. */
+  perform(act: string, yaw: number, rate = 1, lunge = 0, lungeT = Infinity, side = 0) {
     if (this.mode !== 'walk' || this.flying || !this.grounded) return false
     this.act = act
     this.actT = 0
@@ -597,9 +603,14 @@ export class Walker {
     this.playRate = rate
     this.playYaw = this.yaw = yaw
     this.lunge = lunge
+    this.side = side
     this.lungeT = lungeT
     this.rollT = this.runT = 0
     return true
+  }
+  /** Stop the clip being performed (cut short by a blow, or a counter). */
+  stopPlaying() {
+    if (this.playT > 0) (this.playT = 0), (this.act = '')
   }
   /** The clip being performed, and how far into it (s of the clip). */
   get playing() {
@@ -626,9 +637,9 @@ export class Walker {
     if (this.playT > 0) {
       this.playT -= dt
       this.actT += dt * this.playRate
-      const l = (this.lungeT -= dt) > 0 ? this.lunge : 0
-      this.vel.x = -Math.sin(this.yaw) * l
-      this.vel.z = -Math.cos(this.yaw) * l
+      const on = (this.lungeT -= dt) > 0, l = on ? this.lunge : 0, r = on ? this.side : 0
+      this.vel.x = -Math.sin(this.yaw) * l + Math.cos(this.yaw) * r
+      this.vel.z = -Math.cos(this.yaw) * l - Math.sin(this.yaw) * r
       if (this.playT <= 0) this.act = ''
       return false
     }

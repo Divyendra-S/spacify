@@ -13,7 +13,13 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js'
 // foot stays at the ground's height, in place (the walker moves the body through the air, not the clip); grip: the
 // hands' height (hip heights) at frame `at` (0, or -1 the last), the clip raised or lowered to it (hanging: the walker
 // puts the hands on the edge); side: a loop that goes sideways (a shimmy), its drift taken out but not turned; still: a
-// one-off's drift (along the ground, up or down) taken out evenly: the walker carries the body, as far as the hold is }]
+// one-off's drift (along the ground, up or down) taken out evenly: the walker carries the body, as far as the hold is;
+// slide: its drift along the ground taken out evenly, the height kept (a fall ends low), and how far it went kept as
+// `mx`, `mz` (hip heights): the game carries the body that far over the clip (isles/combat.ts); hit: which of the
+// limbs lands a blow ('hand', 'foot', 'knee', 'head', 'any'): `hit` is when it reaches out furthest from the hips' start
+// (s, in the clip) and `reach` how far (hip heights) }]
+// Every one-off keeps where its hips began, `ox`, `oz` (hip heights, facing -z): a pair's two clips (an attacker's and
+// a victim's, made together) are lined up by them.
 const CLIPS = JSON.parse(fs.readFileSync(new URL('./moves.json', import.meta.url), 'utf8'))
 
 // Mixamo's bones -> the figures' (LICENSES/quaternius.txt)
@@ -23,6 +29,9 @@ for (const [s, k] of [['Left', 'l'], ['Right', 'r']]) {
   for (const f of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) for (let i = 1; i <= 3; i++) MAP[`${s}Hand${f}${i}`] = `${f.toLowerCase()}_0${i}_${k}`
 }
 const NAMES = Object.values(MAP)
+// the limbs that land a blow, by kind (opt.hit)
+const LIMBS = { hand: ['LeftHand', 'RightHand'], foot: ['LeftFoot', 'RightFoot'], knee: ['LeftLeg', 'RightLeg'], head: ['Head'] }
+LIMBS.any = [...LIMBS.hand, ...LIMBS.foot, ...LIMBS.knee]
 const B = NAMES.length + 1 // (and the hips' place)
 const FPS = 30
 
@@ -88,15 +97,37 @@ for (const [name, file, loop, opt = {}] of CLIPS) {
     f.lz = c.bones.LeftFoot.getWorldPosition(_p).z / H - f[(B - 1) * 4 + 2]
     f.rz = c.bones.RightFoot.getWorldPosition(_p).z / H - f[(B - 1) * 4 + 2]
     f.hy = (c.bones.LeftHand.getWorldPosition(_p).y + c.bones.RightHand.getWorldPosition(_s).y) / 2 / H
+    // (how far out the striking limbs are, along the ground, from where the hips began)
+    if (opt.hit) {
+      const k = (B - 1) * 4, x0 = fr.length ? fr[0].x0 : f[k], z0 = fr.length ? fr[0].z0 : f[k + 2]
+      f.x0 = x0
+      f.z0 = z0
+      let far = 0
+      for (const b of LIMBS[opt.hit]) {
+        c.bones[b].getWorldPosition(_p)
+        far = Math.max(far, Math.hypot(_p.x / H - x0, _p.z / H - z0))
+      }
+      f.far = far
+    }
     fr.push(f)
   }
-  let speed = 0, right = 0.5
+  let speed = 0, right = 0.5, extra = {}
   if (!loop) {
     // (a one-off starts with the hips over where it's put, along the ground)
     const k = (B - 1) * 4, x0 = fr[0][k], z0 = fr[0][k + 2]
+    extra = { ox: +x0.toFixed(4), oz: +z0.toFixed(4) }
+    if (opt.hit) {
+      let best = 0
+      fr.forEach((f, i) => f.far > fr[best].far && (best = i))
+      Object.assign(extra, { hit: +(best / FPS).toFixed(3), reach: +fr[best].far.toFixed(3) })
+    }
     for (const f of fr) (f[k] -= x0), (f[k + 2] -= z0)
     const n1 = fr.length - 1, dx = fr[n1][k] / n1, dy = (fr[n1][k + 1] - fr[0][k + 1]) / n1, dz = fr[n1][k + 2] / n1
     if (opt.still) fr.forEach((f, i) => ((f[k] -= dx * i), (f[k + 1] -= dy * i), (f[k + 2] -= dz * i)))
+    if (opt.slide) {
+      fr.forEach((f, i) => ((f[k] -= dx * i), (f[k + 2] -= dz * i)))
+      Object.assign(extra, { mx: +(dx * n1).toFixed(4), mz: +(dz * n1).toFixed(4) })
+    }
   }
   if (loop) {
     // the last frame is the first again, a stride on: the drift over the loop is its speed, turned to -z, taken out
@@ -133,10 +164,10 @@ for (const [name, file, loop, opt = {}] of CLIPS) {
     const f0 = fr.at(opt.at ?? 0), dy = opt.grip - f0.hy
     for (const f of fr) f[(B - 1) * 4 + 1] += dy
   }
-  head.clips.push({ name, at: total, n: fr.length, loop: !!loop, speed: +speed.toFixed(4), right: +right.toFixed(3) })
+  head.clips.push({ name, at: total, n: fr.length, loop: !!loop, speed: +speed.toFixed(4), right: +right.toFixed(3), ...extra })
   frames.push(...fr)
   total += fr.length
-  console.log(name.padEnd(12), file.padEnd(16), `${fr.length} frames`, loop ? `loop, ${(speed * 0.95).toFixed(2)} m/s at 0.95 m hips, right heel at ${right.toFixed(2)}` : '')
+  console.log(name.padEnd(12), file.padEnd(16), `${fr.length} frames`, loop ? `loop, ${(speed * 0.95).toFixed(2)} m/s at 0.95 m hips, right heel at ${right.toFixed(2)}` : JSON.stringify(extra))
 }
 
 // quantized: turns to 1/32767, places to 1/2048 of a hip height

@@ -2,7 +2,10 @@
 // the figure's frame (facing -z) at 30 fps, and the hips' place in hip heights; a loop runs along -z at its `speed`
 // (hip heights a second) from the left heel's strike, the right's at `right` of the way round. suit.ts plays them.
 
-export type Clip = { name: string; at: number; n: number; loop: boolean; speed: number; right: number; dur: number }
+// A one-off also has where its hips began (ox, oz: hip heights, facing -z; a pair's two clips line up by them); with
+// its drift along the ground taken out (scripts/moves.mjs's slide), how far it went (mx, mz), for the game to carry the
+// body; and for a blow, when it lands (hit, s) and how far out (reach, hip heights).
+export type Clip = { name: string; at: number; n: number; loop: boolean; speed: number; right: number; dur: number; ox?: number; oz?: number; mx?: number; mz?: number; hit?: number; reach?: number }
 export type Moves = { bones: string[]; rest: number[]; clips: Record<string, Clip>; data: Int16Array; B: number; fps: number }
 
 export async function loadMoves(url: string): Promise<Moves> {

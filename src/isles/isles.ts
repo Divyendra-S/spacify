@@ -105,7 +105,10 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   // ---- you
   await say('Waking up…')
   const walker = new Walker()
-  root.add(walker.suit.group)
+  // (you under a group scaled by how big you are: the giant and the pixie, spells.ts)
+  const scaler = new THREE.Group()
+  root.add(scaler)
+  scaler.add(walker.suit.group)
   let who = isleCastIndex()
   const dress = async (i: number) => {
     const model = await loadSuitModel(CAST[i].url).catch(e => (console.error('the figure model failed to load:', e), null))
@@ -127,7 +130,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const spells = new Spells(root, lamps, solid, walker, walkWorld, folk, water.level, (x, z, s) => water.ripple(x, z, s, now))
   spells.magic.colours(CAST[who].aura, CAST[who].aura2)
   walker.onSlam = v => spells.slammed(Math.min(1, v / 24))
-  spells.say('You have magic: <b>click</b> casts the spell picked here (<b>1–8</b> or the wheel) · <b>Q</b> blink · <b>X</b> slam', 12)
+  spells.say('You have magic: <b>click</b> casts the spell picked here (<b>1–9</b> or the wheel) · <b>Q</b> blink · <b>X</b> slam', 12)
 
   // ---- warm every program against the frame's own target (AGENTS.md: nothing compiles after load), then one frame:
   // what's hidden until it's needed is shown for it (three compiles only what's visible)
@@ -195,7 +198,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   }
   document.body.appendChild(bar)
   const kbd = (s: string) => `<kbd>${s}</kbd>`
-  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below &nbsp;${kbd('1')}–${kbd('8')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
+  $('help').innerHTML = `<div>${kbd('W A S D')}walk &nbsp;${kbd('⇧')}run &nbsp;${kbd('Space')}jump &nbsp;${kbd('F')}fly (${kbd('Space')} up, ${kbd('C')} down) &nbsp;${kbd('E')}talk, boat, telescope &nbsp;${kbd('Q')}fish · blink</div><div>click: cast the spell picked below &nbsp;${kbd('1')}–${kbd('9')} or the wheel: pick one &nbsp;${kbd('X')}slam (from the air: a dive)</div><div>${kbd('Tab')}someone else &nbsp;${kbd('V')}first / third person &nbsp;${kbd('N')}night &nbsp;${kbd('R')}rain &nbsp;${kbd('T')}time passes &nbsp;${kbd('M')}map, travel &nbsp;${kbd('K')}sound &nbsp;${kbd('H')}hide this &nbsp;${kbd('P')}performance &nbsp;${kbd('Esc')}free the mouse</div>`
   $('loading').classList.add('gone')
   const pause = $('pause')
   const controls = new Controls(renderer.domElement)
@@ -223,7 +226,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   const _map = [0, 0, 0, 0]
   walker.onStep = st => sound.footstep(stepKind(), st)
   let landV = 0
-  walker.onLand = v => (sound.land(v * 0.5), (landV = v))
+  walker.onLand = v => (sound.land(v * 0.5), (landV = v), spells.landed(v))
   walker.onJump = () => sound.jump()
 
   // ---- the boat: E by it gets you in (you stand in it; W/S row, A/D turn), E again puts you ashore
@@ -396,7 +399,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     if (e.code === 'KeyK') sound.toggleMute()
     if (e.code === 'KeyM') atlas.toggle()
     if (atlas.open && /^Digit[0-9]$/.test(e.code)) atlas.go((Number(e.code[5]) + 9) % 10)
-    else if (/^Digit[1-8]$/.test(e.code)) spells.pick(Number(e.code[5]) - 1)
+    else if (/^Digit[1-9]$/.test(e.code)) spells.pick(Number(e.code[5]) - 1)
     if (e.code === 'KeyN' || e.code === 'KeyR' || e.code === 'KeyT') act(e.code)
     if (scope.on && (e.code === 'KeyA' || e.code === 'KeyD') && nightK > 0.6) (scope.target = 1 - scope.target), (scope.yaw = scope.pitch = 0)
     if (e.code === 'Tab' && !busy) {
@@ -426,7 +429,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   // the airship that goes round the regions: a loop through the three, high over the clouds
   const route = new THREE.CatmullRomCurve3([[120, 110, 160], [HAVEN.x - 100, 100, HAVEN.z - 150], [HAVEN.x + 180, 110, HAVEN.z + 20], [HAVEN.x + 20, 120, HAVEN.z + 200], [250, 140, 520], [-350, 130, 300], [FROST.x - 100, 150, FROST.z + 260], [FROST.x - 230, 170, FROST.z - 60], [FROST.x + 20, 180, FROST.z - 260], [-150, 140, -300]].map(([x, y, z]) => new THREE.Vector3(x, y, z)), true, 'centripetal')
   const routeLen = route.getLength(), _tan = new THREE.Vector3()
-  let last = 0, frames = 0, ripT = 0, wasIn = false, wasGrounded = true, fpsT = 0, fpsN = 0, emberN = 0, fwT = 6, leapT = 6, lastSky = -1
+  let last = 0, wtime = 0, frames = 0, ripT = 0, wasIn = false, wasGrounded = true, fpsT = 0, fpsN = 0, emberN = 0, fwT = 6, leapT = 6, lastSky = -1
   const leap = { on: false, i: 0, t: 0, x: 0, z: 0, h: 0 }
   renderer.setAnimationLoop(t => {
     // at most 60 frames a second (a 120 Hz screen would draw twice as often for nothing)
@@ -436,7 +439,10 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     const dt = last ? Math.min((t - last) / 1000, 0.05) : 1 / 60
     last = t
     const time = t / 1000
-    now = time
+    // the world's clock: it stands while time is stopped (spells.ts' Time Stop); yours, `time` and `dt`, doesn't
+    const wdt = spells.still > 0 ? 0 : dt
+    wtime += wdt
+    now = wtime
 
     // you
     const k = (c: string) => controls.down(c)
@@ -482,11 +488,12 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       walker.pos.x = rowing.x + rx * c - rz * sn
       walker.pos.z = rowing.z + rx * sn + rz * c
       walker.yaw += -dh
-      if (Math.abs(rowing.v) > 0.35 && (ripT -= dt) < 0) (ripT = 0.28), water.ripple(rowing.x - Math.cos(rowing.h) * 1.4, rowing.z - Math.sin(rowing.h) * 1.4, 0.6, time)
+      if (Math.abs(rowing.v) > 0.35 && (ripT -= dt) < 0) (ripT = 0.28), water.ripple(rowing.x - Math.cos(rowing.h) * 1.4, rowing.z - Math.sin(rowing.h) * 1.4, 0.6, wtime)
     }
     deck.cx = rowing.x
     deck.cz = rowing.z
     walker.update(walkInput, dt, walkWorld)
+    scaler.scale.setScalar(walker.size)
     if (rowing.aboard && Math.hypot(walker.pos.x - rowing.x, walker.pos.z - rowing.z) > 1.6) rowing.aboard = false // (jumped out)
     spells.update(dt, camWorld, fwd)
     // in the lighthouse, you see through your own eyes (the camera's arm has no room)
@@ -510,7 +517,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       spout.on = true
       sound.whoosh(1)
       sound.splash(0.9)
-      water.ripple(p.x, p.z, 1.5, time)
+      water.ripple(p.x, p.z, 1.5, wtime)
     }
     if (spout.on) {
       const k = Math.min((spout.t += dt), spout.T), f = k / spout.T
@@ -525,21 +532,21 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     const speed = Math.hypot(walker.vel.x, walker.vel.z)
     if (inWater && ((!wasGrounded && walker.grounded) || !wasIn)) {
       const big = Math.min(1, landV / 18)
-      water.ripple(p.x, p.z, 1.3 + big * 1.5, time)
+      water.ripple(p.x, p.z, 1.3 + big * 1.5, wtime)
       sound.splash(0.55 + big * 0.45)
       for (let i = 0; i < 40 * big; i++) {
         const a = Math.random() * 6.283, h = 1 + Math.random() * 3 * big
         mist.spark(p.x, level + 0.1, p.z, Math.cos(a) * h, 3 + Math.random() * 8 * big, Math.sin(a) * h, 1.0 + Math.random() * 0.6, 0.05 + Math.random() * 0.06, 1, SPRAY, 1)
       }
       landV = 0
-    } else if (inWater && speed > 0.4 && (ripT -= dt) < 0) (ripT = 0.32), water.ripple(p.x, p.z, 0.75, time)
+    } else if (inWater && speed > 0.4 && (ripT -= dt) < 0) (ripT = 0.32), water.ripple(p.x, p.z, 0.75, wtime)
     wasIn = inWater
     wasGrounded = walker.grounded
 
     // the hours: day and night, the shower and the rainbow after it
     if (cycle) {
       // (a day in four minutes: the evening, sunset, a night, then back up through the dusk to the evening)
-      cycleT = (cycleT + dt / 240) % 1
+      cycleT = (cycleT + wdt / 240) % 1
       const c = cycleT
       nightTo = c < 0.3 ? 0 : c < 0.42 ? (c - 0.3) / 0.12 : c < 0.8 ? 1 : 1 - (c - 0.8) / 0.12
       nightTo = Math.max(0, Math.min(1, nightTo))
@@ -629,21 +636,21 @@ export async function startIsles(say: (s: string) => Promise<void>) {
 
     // the light, the air, what moves
     const u = airUniforms
-    u.uNow.value = time
+    u.uNow.value = wtime
     u.uEye.value.copy(camWorld)
     u.uPush.value.set(p.x, p.z, 1.0, walker.grounded ? 1.2 : 0)
     // the mill's sails and the lighthouse's lamp, going round
-    sails.matrix.compose(v.hub, _q.setFromEuler(_e.set(0, v.hubYaw, -time * 0.35, 'YXZ')), one)
-    sky.sweep.rotation.y = -time * 0.45
+    sails.matrix.compose(v.hub, _q.setFromEuler(_e.set(0, v.hubYaw, -wtime * 0.35, 'YXZ')), one)
+    sky.sweep.rotation.y = -wtime * 0.45
     // the boat on the water, rocking; the armillary sphere's rings, turning
-    boat.matrix.compose(_v.set(rowing.x, BOAT_Y + Math.sin(time * 1.3) * 0.025, rowing.z), _q.setFromEuler(_e.set(Math.sin(time * 0.9) * 0.025, -rowing.h, Math.sin(time * 1.1 + 1) * 0.02 + rowing.w * 0.05, 'YXZ')), one)
-    for (let i = 0; i < 3; i++) orrery[i].matrix.compose(v.orreryAt, _q.setFromEuler(_e.set(time * (0.11 + 0.07 * i), time * (0.23 - 0.05 * i), i * 0.6)), one)
-    water.swim(dt, time, walker.pos)
+    boat.matrix.compose(_v.set(rowing.x, BOAT_Y + Math.sin(wtime * 1.3) * 0.025, rowing.z), _q.setFromEuler(_e.set(Math.sin(wtime * 0.9) * 0.025, -rowing.h, Math.sin(wtime * 1.1 + 1) * 0.02 + rowing.w * 0.05, 'YXZ')), one)
+    for (let i = 0; i < 3; i++) orrery[i].matrix.compose(v.orreryAt, _q.setFromEuler(_e.set(wtime * (0.11 + 0.07 * i), wtime * (0.23 - 0.05 * i), i * 0.6)), one)
+    water.swim(wdt, time, walker.pos)
     // the people
-    folk.update(dt, walker.pos, camWorld, fwd, nightK > 0.6)
+    folk.update(wdt, walker.pos, camWorld, fwd, nightK > 0.6)
     // the fire: its light flickering, its embers going up
-    flick = 0.82 + 0.1 * Math.sin(time * 13.7) * Math.sin(time * 7.3 + 1) + 0.08 * Math.sin(time * 23.1)
-    for (emberN += dt * 22; emberN >= 1; emberN--) {
+    flick = 0.82 + 0.1 * Math.sin(wtime * 13.7) * Math.sin(wtime * 7.3 + 1) + 0.08 * Math.sin(wtime * 23.1)
+    for (emberN += wdt * 22; emberN >= 1; emberN--) {
       for (const f of fires) {
         if (Math.abs(f.x - camWorld.x) + Math.abs(f.z - camWorld.z) > 160) continue
         const a = Math.random() * 6.283, r = Math.random() * 0.35
@@ -686,57 +693,57 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     }
     // the airship, going round
     {
-      const u = ((time * 16) / routeLen) % 1
+      const u = ((wtime * 16) / routeLen) % 1
       route.getPointAt(u, _v)
       route.getTangentAt(u, _tan)
-      ship.matrix.compose(_v.setY(_v.y + Math.sin(time * 0.4) * 1.5), _q.setFromEuler(_e.set(0, Math.atan2(-_tan.z, _tan.x), Math.sin(time * 0.3) * 0.03, 'YXZ')), one)
+      ship.matrix.compose(_v.setY(_v.y + Math.sin(wtime * 0.4) * 1.5), _q.setFromEuler(_e.set(0, Math.atan2(-_tan.z, _tan.x), Math.sin(wtime * 0.3) * 0.03, 'YXZ')), one)
     }
-    embers.update(dt, true)
-    mist.update(dt, true)
+    embers.update(wdt, true)
+    mist.update(wdt, true)
     // fireworks at night, far off: from the isles out on their own and the far ones, 200-600 m away, one now and
     // then (near, and often, they made the night busy and lit the whole village)
-    if (nightK > 0.9 && rainK < 0.2 && (fwT -= dt) < 0) {
+    if (nightK > 0.9 && rainK < 0.2 && (fwT -= wdt) < 0) {
       fwT = 5 + Math.random() * 9
       const s = FW_SPOTS[Math.floor(Math.random() * FW_SPOTS.length)]
       const fx = s.x + (Math.random() - 0.5) * s.r, fz = s.z + (Math.random() - 0.5) * s.r
       if (Math.random() < 0.06) fireworks.salute(fx, s.y, fz)
       else fireworks.launch(fx, s.y, fz)
     }
-    fireworks.update(dt)
+    fireworks.update(wdt)
     // a koi leaping now and then (one, hidden from the lake's shader while it's out)
-    if (!leap.on && (leapT -= dt) < 0 && fish.state !== 4) {
+    if (!leap.on && (leapT -= wdt) < 0 && fish.state !== 4) {
       leapT = 7 + Math.random() * 14
       const i = Math.floor(Math.random() * water.fish.length), f = water.fish[i]
       Object.assign(leap, { on: true, i, t: 0, x: f.x, z: f.z, h: f.h })
       water.hidden[i] = 1
-      water.ripple(f.x, f.z, 0.9, time)
+      water.ripple(f.x, f.z, 0.9, wtime)
       if (Math.hypot(p.x - f.x, p.z - f.z) < 30) sound.splash(0.35)
     }
     if (leap.on) {
-      const L = 1.1, s = (leap.t += dt) / L
+      const L = 1.1, s = (leap.t += wdt) / L
       if (s >= 1) {
         leap.on = false
         water.hidden[leap.i] = 0
         const ex = leap.x + Math.cos(leap.h) * 1.7, ez = leap.z + Math.sin(leap.h) * 1.7
-        water.ripple(ex, ez, 1.0, time)
+        water.ripple(ex, ez, 1.0, wtime)
         if (Math.hypot(p.x - ex, p.z - ez) < 30) sound.splash(0.45)
         koi.visible = false
       } else {
         const d = s * 1.7, y = W - 0.15 + 4 * 0.95 * s * (1 - s), vy = 4 * 0.95 * (1 - 2 * s) / L, vx = 1.7 / L
         koi.visible = true
-        koi.matrix.compose(_v.set(leap.x + Math.cos(leap.h) * d, y, leap.z + Math.sin(leap.h) * d), _q.setFromEuler(_e.set(0, -leap.h, Math.atan2(vy, vx) + Math.sin(time * 30) * 0.15, 'YXZ')), one)
+        koi.matrix.compose(_v.set(leap.x + Math.cos(leap.h) * d, y, leap.z + Math.sin(leap.h) * d), _q.setFromEuler(_e.set(0, -leap.h, Math.atan2(vy, vx) + Math.sin(wtime * 30) * 0.15, 'YXZ')), one)
       }
     }
     // fishing
     if (fish.state > 0 && fish.state < 4 && (!canFish() || Math.hypot(p.x - fish.from.x, p.z - fish.from.z) > 2.5)) (fish.state = 0), tell('The line came in.')
     let floatY = W + 0.02
-    if (fish.state === 1 && (fish.t += dt) > 0.6) (fish.state = 2), (fish.t = 3 + Math.random() * 7), water.ripple(fish.x, fish.z, 0.45, time), sound.splash(0.1)
+    if (fish.state === 1 && (fish.t += dt) > 0.6) (fish.state = 2), (fish.t = 3 + Math.random() * 7), water.ripple(fish.x, fish.z, 0.45, wtime), sound.splash(0.1)
     else if (fish.state === 2) {
-      floatY += Math.sin(time * 2.4) * 0.012
-      if ((fish.t -= dt) < 0) (fish.state = 3), (fish.t = 1.3), water.ripple(fish.x, fish.z, 0.8, time), sound.bite()
-      else if (Math.random() < dt * 0.4) water.ripple(fish.x + 0.1, fish.z, 0.2, time) // (a nibble)
+      floatY += Math.sin(wtime * 2.4) * 0.012
+      if ((fish.t -= dt) < 0) (fish.state = 3), (fish.t = 1.3), water.ripple(fish.x, fish.z, 0.8, wtime), sound.bite()
+      else if (Math.random() < dt * 0.4) water.ripple(fish.x + 0.1, fish.z, 0.2, wtime) // (a nibble)
     } else if (fish.state === 3) {
-      floatY -= 0.08 + Math.sin(time * 20) * 0.03
+      floatY -= 0.08 + Math.sin(wtime * 20) * 0.03
       if ((fish.t -= dt) < 0) (fish.state = 2), (fish.t = 4 + Math.random() * 6), tell('It got away. Wait for the next bite.')
     } else if (fish.state === 4) {
       // (the koi, out of the water and up to you, then let go again)
@@ -744,14 +751,14 @@ export async function startIsles(say: (s: string) => Promise<void>) {
       walker.suit.hand(_w)
       koi.visible = true
       const x = fish.fx + (_w.x - fish.fx) * s, z = fish.fz + (_w.z - fish.fz) * s, y = W + (_w.y - W) * s + Math.sin(s * Math.PI) * 1.3
-      koi.matrix.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(0, -Math.atan2(_w.z - fish.fz, _w.x - fish.fx), Math.sin(time * 25) * 0.4 + 0.3, 'YXZ')), one)
+      koi.matrix.compose(_v.set(x, y, z), _q.setFromEuler(_e.set(0, -Math.atan2(_w.z - fish.fz, _w.x - fish.fx), Math.sin(wtime * 25) * 0.4 + 0.3, 'YXZ')), one)
       if (s >= 1) {
         fish.state = 0
         fish.caught++
         koi.visible = false
         tell(`A koi! ${fish.caught === 1 ? 'Your first. ' : `That's ${fish.caught}. `}You let it go.`)
         sound.chime(fish.caught % 6)
-        water.ripple(p.x - Math.sin(walker.yaw) * 1.2, p.z - Math.cos(walker.yaw) * 1.2, 0.8, time)
+        water.ripple(p.x - Math.sin(walker.yaw) * 1.2, p.z - Math.cos(walker.yaw) * 1.2, 0.8, wtime)
       }
     }
     // (the tackle: the rod from your hand, the line from its tip to the float)
@@ -836,6 +843,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     finish.uniforms.toneMappingExposure.value = (1.0 + 0.35 * night) * (1 - 0.72 * moonScope)
     sky.beams.visible = sky.sweep.visible = !scope.on && here === REGIONS[0]
     finish.uniforms.uLook.value = 1
+    finish.uniforms.uSlow.value = spells.stillK // (time stopped: the colour drained)
     finish.uniforms.sunSeen.value = 0
     _v.copy(SUN).applyQuaternion(_q.copy(camera.quaternion).invert())
     const facing = -_v.z

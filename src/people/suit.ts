@@ -471,7 +471,7 @@ export class Suit {
     out.set(0, -0.09, -0.02)
     for (let b: THREE.Object3D | null = this.bones[J.handR]; b && b !== this.group; b = b.parent) b.updateMatrix(), out.applyMatrix4(b.matrix)
     this.group.updateMatrix()
-    return out.applyMatrix4(this.group.matrix)
+    return out.applyMatrix4(this.group.matrix).multiplyScalar(this.group.parent?.scale.x ?? 1) // (a giant: under a parent scaled up)
   }
 
   /** Stand afresh where the walker is put (feet under the hips). */

@@ -362,7 +362,7 @@ Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9.
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
 with a 4.6 m/s jump (`WalkWorld.jump`); falling past −70 m puts you back at the start. Keys: E talks, boards the boat
-or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–8 or the wheel picks one; X
+or looks through the telescope; Q fishes (anywhere else, blinks); a click casts a spell, 1–9 or the wheel picks one; X
 slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
 
 - The land is one function per isle (`mainTop()`, `townTop()`, `farTop()` in `shape.ts`, picked by `topOf()`): the
@@ -458,17 +458,20 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   (a letter starts typing; Enter says it). Typed words are matched by keywords to an answer (`answer()` in `talk.ts`:
   places, news, weather, the night, jokes, help, thanks, goodbye), no model behind it. You stand still while it's open;
   E or Esc leaves. `input.ts` ignores keys typed into a text box.
-- Your magic (`spells.ts`): a bar of eight spells (`#spells`, 1–8 or the wheel), cast with a click at the middle of the
-  view (the `#reticle`): Starbolt (the town's bolts), Thunder (lightning out of the sky: a fractal path of sparks,
-  struck three times, a shockwave, the screen flashed), Starfall (fourteen meteors trailing fire from beyond the mark),
-  Skyhook (the telekinetic beam to what you aim at, and you hauled along it, swinging under it: isle to isle), Levitate
-  (everyone there floats up turning over for six to eight seconds; you, near it, go light: g 1.6), Frost (a pillar of
-  ice out of the ground or the water that takes you up with it), Bounceshroom (a mushroom whose cap throws you 13 m:
-  `Level.bounce` and `walker.onBounce`), Vortex (a black hole that drags everyone in for 3.5 s, then bursts); Q blinks,
-  X slams (the walker's). Its light is the town's `Magic` (`fx/magic.ts`: sparks, orbs, the beam, the shockwave: its
-  three programs warmed at load), in your figure's colours. Pillars and mushrooms are a pool of twelve meshes on two
-  shared geometries, each a `Level` and a disc (pushed into `WalkWorld.levels` and `discs`; parked with `y: NaN`), gone
-  after a minute. What a spell hits is `solid()` (the ground, `boxes`, `discs`, people) or water; the villagers it
+- Your magic (`spells.ts`): a bar of nine spells (`#spells`, 1–9 or the wheel), cast with a click at the middle of the
+  view (the `#reticle`): Titan (ten times as tall for 30 s: each stride and landing a shockwave that throws people) and
+  Pixie (a tenth, for a minute), both the walker's `size` (speeds, jump and flight by its root, reach, steps and the
+  camera by it, colliders ignored past 2; the gait runs in a frame scaled down to 1, and the figure hangs under a
+  `scaler` group in `isles.ts`); Time Stop (7 s: the world's clock `wtime`/`wdt` in `isles.ts` stands, and so do the
+  people, water, rain, fire, sparks and spells, while you move; the finish's `uSlow` drains the colour); Sky Lance (a
+  column of light out of the sky that follows your aim for 4 s, blasting all it touches); Supernova (you rise and charge
+  1.4 s, then a flash, a ball of fire, a ring racing out and everyone within 70 m thrown into the sky); Thunderstorm
+  (six bolts of lightning, each a fractal path of sparks struck three times, round the mark); Starfall (fourteen meteors
+  trailing fire from beyond the mark); Skyhook (the telekinetic beam to what you aim at, and you hauled along it,
+  swinging under it: isle to isle); Black Hole (drags everyone in, you too, for 5 s, then bursts). Q blinks, X slams (the
+  walker's). Its light is the town's `Magic` (`fx/magic.ts`: sparks, orbs, the beam, the shockwave: its three programs
+  warmed at load), in your figure's colours; the lance, the fireball and its ring are the isles' material (`S.glow`),
+  the black hole's heart a black `MeshBasicMaterial`: no new programs. What a spell hits is `solid()` (the ground, `boxes`, `discs`, people) or water; the villagers it
   throws, floats or drags in (`IsleFolk.throwAt`, `pull`) fly with their own gravity and tumble, say so (`FLUNG`,
   `FLOATING`, `LANDED` in `talk.ts`) and go back to what they were doing; out over the clouds, they're put back where
   they were thrown from. Its JavaScript is about 0.35 ms a frame in a storm of spells.
@@ -482,8 +485,8 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   the falls, the fire's roar and crackle, rain, birds by day, crickets, an owl and frogs by night, footsteps by
   surface, oars and splashes; the band (`radio(…, true)`) plays at the tent and Haven's plaza by day and the fires and
   the fountain by night.
-- At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room: 60–90 draws,
-  2.9–4.1M triangles (the most at the start, both regions in view), 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
+- At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room, every spell:
+  60–98 draws, 2.9–4.5M triangles, 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
   plaza 57–89 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
 pass (the frame, its mirror, both cascades): 111–116 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
   so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.

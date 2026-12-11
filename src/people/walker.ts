@@ -118,6 +118,11 @@ export class Walker {
   private lastYawF = 0
   /** 0..1: the right arm out to where you look (game.ts: casting, telekinesis) */
   aim = 0
+  /** how big you are: 1 as you are; the Isles' spells make you a giant (who walks through walls, as over a toy town)
+   * or tiny. Your body, speed, jump and camera scale with it, and the gait runs in a frame shrunk by it (its time by
+   * its root, as a giant's strides come slower), its group under a parent scaled by it (isles.ts). */
+  size = 1
+  private readonly dvel = new THREE.Vector3()
   /** diving at the ground from a slam (X) in the air */
   slamming = false
   onSlam: (speed: number) => void = () => {}
@@ -150,7 +155,7 @@ export class Walker {
     fly: 0,
     flyFast: 0,
     aim: 0,
-    ground: (x, y, z) => (this.world ? this.groundAt(x, y, z, this.world) : this.pos.y),
+    ground: (x, y, z) => (this.world ? this.groundAt(x * this.size, y * this.size, z * this.size, this.world) : this.pos.y) / this.size,
   }
   firstPerson = localStorage.getItem('ll-view') === 'first'
   onStep: (strength: number) => void = () => {}
@@ -212,8 +217,8 @@ export class Walker {
         const gy = w.groundY(_t.x, _t.y, _t.z)
         if (_t.y < gy) _t.y = gy
       } else {
-        const gy = this.groundAt(_t.x, to.y + 1.0, _t.z, w)
-        if (!Number.isFinite(gy) || gy > to.y + 1.5 || gy < to.y - 1.5) break
+        const gy = this.groundAt(_t.x, to.y + this.size, _t.z, w)
+        if (!Number.isFinite(gy) || gy > to.y + 1.5 * this.size || gy < to.y - 1.5 * this.size) break
         _t.y = gy
       }
       if (this.blocked(_t, w)) break
@@ -230,6 +235,7 @@ export class Walker {
 
   // is the body at feet p in something solid? (the blink)
   private blocked(p: THREE.Vector3, w: WalkWorld) {
+    if (this.size > 2) return false // (a giant goes through it all)
     const inBox = (b: Box) => !(b.on && !b.on()) && p.y + 1.8 > b.y0 && p.y < b.y1 && p.x > b.x0 - R && p.x < b.x1 + R && p.z > b.z0 - R && p.z < b.z1 + R
     const inDisc = (c: Disc) => p.y + 1.8 > c.y0 && p.y < c.y1 && Math.hypot(p.x - c.x, p.z - c.z) < c.r + R
     for (const b of w.cistern.walls) if (inBox(b)) return true
@@ -256,18 +262,18 @@ export class Walker {
     for (const f of w.cistern.floors) {
       if (x < f.x0 || x > f.x1 || z < f.z0 || z > f.z1) continue
       const fy = f.y()
-      if (fy <= y + STEP && fy > best) best = fy
+      if (fy <= y + STEP * this.size && fy > best) best = fy
     }
     if (w.levels)
       for (const l of w.levels) {
         const fy = levelAt(l, x, z)
-        if (fy <= y + STEP && fy > best) (best = fy), (this.under = l)
+        if (fy <= y + STEP * this.size && fy > best) (best = fy), (this.under = l)
       }
     let open = y > -20
     for (const h of w.cistern.holes) if (x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1) open = false
     if (open) {
       const t = w.groundY(x, y, z)
-      if (t <= y + STEP && t > best) (best = t), (this.under = null)
+      if (t <= y + STEP * this.size && t > best) (best = t), (this.under = null)
     }
     return best
   }
@@ -293,7 +299,7 @@ export class Walker {
       // flying: along where you look (its pitch too), sideways level, Space straight up and C down; it comes on over
       // a third of a second (flat out, over half a second) and nothing pulls you down
       const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch)
-      const spd = input.fast ? FLY_FAST : FLY, up = (input.hold ? 1 : 0) - (input.slow ? 1 : 0)
+      const spd = (input.fast ? FLY_FAST : FLY) * Math.sqrt(this.size), up = (input.hold ? 1 : 0) - (input.slow ? 1 : 0)
       const k = ease(dt, input.fast ? 1.8 : 3)
       this.vel.x += ((fwd.x * cp * ix + right.x * iz) * spd - this.vel.x) * k
       this.vel.y += ((sp * ix + up * 0.75) * spd - this.vel.y) * k
@@ -305,18 +311,18 @@ export class Walker {
       this.rising = false
       this.air = COYOTE
     } else {
-      const speed = input.slow ? (inside ? 1.2 : 1.6) : input.fast ? (inside ? 4.2 : 7.2) : inside ? 2.6 : 4.4
+      const speed = (input.slow ? (inside ? 1.2 : 1.6) : input.fast ? (inside ? 4.2 : 7.2) : inside ? 2.6 : 4.4) * Math.sqrt(this.size)
       const wx = (fwd.x * ix + right.x * iz) * speed, wz = (fwd.z * ix + right.z * iz) * speed
       // boots grip: speed comes on in about a tenth of a second and goes off a little faster (never more than 40 m/s²);
       // in the air you can still steer a little (the suit's thrusters, say)
       const rate = this.grounded ? (len > 0 ? 9 : 12) : 1.4
       let dx = (wx - this.vel.x) * ease(dt, rate), dz = (wz - this.vel.z) * ease(dt, rate)
-      const dl = Math.hypot(dx, dz), lim = 40 * dt
+      const dl = Math.hypot(dx, dz), lim = 40 * dt * Math.sqrt(this.size)
       if (dl > lim) (dx *= lim / dl), (dz *= lim / dl)
       this.vel.x += dx
       this.vel.z += dz
       vh = Math.hypot(this.vel.x, this.vel.z)
-      this.froude = (vh * vh) / (g * LEG)
+      this.froude = (vh * vh) / (g * LEG * this.size)
 
       // the jump: kept a moment if pressed early, allowed a moment after stepping off an edge, cut short if let go
       if (input.jump) this.buffered = BUFFER
@@ -324,7 +330,7 @@ export class Walker {
       this.buffered = Math.max(0, this.buffered - dt)
       this.air = this.grounded ? 0 : this.air + dt
       if (this.buffered > 0 && this.air < COYOTE && this.vel.y <= 0.5) {
-        this.vel.y = inside ? 2.0 : (w.jump ?? 2.7) // inside: 1.2 m (the hab's ceiling); on Vesk outside: 2.2 m up, 3.3 s in the air
+        this.vel.y = (inside ? 2.0 : (w.jump ?? 2.7)) * Math.sqrt(this.size) // inside: 1.2 m (the hab's ceiling); on Vesk outside: 2.2 m up, 3.3 s in the air
         this.grounded = false
         this.air = COYOTE
         this.buffered = 0
@@ -340,23 +346,25 @@ export class Walker {
     this.pos.addScaledVector(this.vel, dt)
 
     // walls and discs (in plan view, if they overlap you vertically)
-    const p = this.pos
-    for (const b of w.cistern.walls) this.push(b)
-    for (const c of w.cistern.discs) this.disc(c)
-    for (const c of w.extra) this.disc(c)
-    for (const b of w.boxes) this.push(b)
-    if (w.house) for (const b of w.house) this.push(b)
-    for (const c of w.more) this.disc(c)
-    for (let i = 0; i < w.rocks.count; i++) this.disc(w.rocks.discs[i])
-    if (w.ring) this.wall(w.ring)
-    if (w.rings) for (const r of w.rings) this.wall(r)
+    const p = this.pos, z = this.size, ghost = z > 2 // (a giant wades through it all)
+    if (!ghost) {
+      for (const b of w.cistern.walls) this.push(b)
+      for (const c of w.cistern.discs) this.disc(c)
+      for (const c of w.extra) this.disc(c)
+      for (const b of w.boxes) this.push(b)
+      if (w.house) for (const b of w.house) this.push(b)
+      for (const c of w.more) this.disc(c)
+      for (let i = 0; i < w.rocks.count; i++) this.disc(w.rocks.discs[i])
+      if (w.ring) this.wall(w.ring)
+      if (w.rings) for (const r of w.rings) this.wall(r)
+    }
 
     // the ground: stick to it walking downhill, land on it falling
     // a ceiling over you stops your head
-    if (w.ceils)
+    if (w.ceils && !ghost)
       for (const c of w.ceils) {
         const cy = levelAt(c, p.x, p.z)
-        if (cy > p.y + 1.0 && p.y + 1.85 > cy) (p.y = cy - 1.85), (this.vel.y = Math.min(this.vel.y, 0))
+        if (cy > p.y + z && p.y + 1.85 * z > cy) (p.y = cy - 1.85 * z), (this.vel.y = Math.min(this.vel.y, 0))
       }
     let gy = this.groundAt(p.x, p.y, p.z, w)
     // (flying fast into a hillside: the ground's wherever it is, not only a step up)
@@ -370,7 +378,7 @@ export class Walker {
       // down on the ground and still pushing down: you land
       if (p.y - gy < 0.05 && input.slow) this.flying = false
       this.grounded = false
-    } else if (p.y <= gy || (this.grounded && p.y - gy < 0.35 && this.vel.y <= 0)) {
+    } else if (p.y <= gy || (this.grounded && p.y - gy < 0.35 * z && this.vel.y <= 0)) {
       if (p.y < gy - 0.01 || this.vel.y <= 0) {
         const bounce = under?.bounce ?? 0
         if (wasAir && bounce > 0 && this.vel.y < -1.2) {
@@ -408,9 +416,9 @@ export class Walker {
     // to about 1 in 1.5, isn't a step)
     if (this.grounded && !wasAir) {
       const step = p.y - this.lastY
-      if (Math.abs(step) > 0.04 + vh * dt * 0.65) this.lagY -= step
+      if (Math.abs(step) > 0.04 * z + vh * dt * 0.65) this.lagY -= step
     }
-    this.lagY = THREE.MathUtils.clamp(this.lagY, -0.8, 0.8) * (1 - ease(dt, 12))
+    this.lagY = THREE.MathUtils.clamp(this.lagY, -0.8 * z, 0.8 * z) * (1 - ease(dt, 12))
     this.lastY = p.y
 
     // the body turns to where you look in first person, to where you go in third
@@ -435,22 +443,23 @@ export class Walker {
     const yawRate = Math.atan2(Math.sin(this.yaw - this.lastYawF), Math.cos(this.yaw - this.lastYawF)) / Math.max(dt, 1e-4)
     this.lastYawF = this.yaw
     this.bankF += ((fly ? THREE.MathUtils.clamp(-yawRate * v3 * 0.045, -1.0, 1.0) * this.flyFast : 0) - this.bankF) * ease(dt, 4)
-    const lope = this.froude > 0.5 && !inside
-    this.gait = vh < 0.08 ? 'stand' : input.fast && vh > 3 ? 'sprint' : lope ? 'lope' : 'walk'
-    this.kick += ((input.fast && vh > 5 && this.grounded ? 1 : 0) - this.kick) * ease(dt, 3)
+    const lope = this.froude > 0.5 && !inside, vz = vh / Math.sqrt(z)
+    this.gait = vz < 0.08 ? 'stand' : input.fast && vz > 3 ? 'sprint' : lope ? 'lope' : 'walk'
+    this.kick += ((input.fast && vz > 5 && this.grounded ? 1 : 0) - this.kick) * ease(dt, 3)
     this.dip *= Math.exp(-dt * 7)
     this.exertion = THREE.MathUtils.clamp(this.exertion + (vh > 3 ? dt * 0.06 : vh > 0.5 ? dt * 0.01 : -dt * 0.05), 0, 1)
 
     // the figure: where it's shown (steps smoothed), and its gait
-    const d = this.drive
-    d.dt = dt
-    d.pos.set(p.x, p.y + this.lagY, p.z)
+    const d = this.drive, rz = Math.sqrt(z)
+    d.dt = dt / rz
+    d.pos.set(p.x, p.y + this.lagY, p.z).divideScalar(z)
+    d.vel = z === 1 ? this.vel : this.dvel.copy(this.vel).divideScalar(rz)
     d.yaw = this.yaw
     d.grounded = this.grounded
-    d.air = Math.max(0, p.y - gy)
+    d.air = Math.max(0, p.y - gy) / z
     d.dip = this.dip
     d.lowG = !inside && g < 4 // (the long stride is low gravity's: not on the Isles)
-    d.sprint = input.fast && vh > 4
+    d.sprint = input.fast && vz > 4
     d.look = Math.atan2(Math.sin(this.camYaw - this.yaw), Math.cos(this.camYaw - this.yaw))
     d.pitch = this.camPitch
     d.fly = this.flyT
@@ -480,19 +489,20 @@ export class Walker {
   }
 
   private push(b: Box) {
+    const r = R * this.size
     const p = this.pos
     if (b.on && !b.on()) return
-    if (p.y + 1.8 < b.y0 || p.y > b.y1) return
+    if (p.y + 1.8 * this.size < b.y0 || p.y > b.y1) return
     const cx = THREE.MathUtils.clamp(p.x, b.x0, b.x1), cz = THREE.MathUtils.clamp(p.z, b.z0, b.z1)
     let ex = p.x - cx, ez = p.z - cz
     const d2 = ex * ex + ez * ez
-    if (d2 >= R * R) return
+    if (d2 >= r * r) return
     if (d2 > 1e-10) {
       const d = Math.sqrt(d2)
       ex /= d
       ez /= d
-      p.x += ex * (R - d)
-      p.z += ez * (R - d)
+      p.x += ex * (r - d)
+      p.z += ez * (r - d)
       const vn = this.vel.x * ex + this.vel.z * ez
       if (vn < 0) (this.vel.x -= vn * ex), (this.vel.z -= vn * ez)
       return
@@ -500,18 +510,19 @@ export class Walker {
     // inside the box: out through the nearest face
     const a = p.x - b.x0, c = b.x1 - p.x, d = p.z - b.z0, e = b.z1 - p.z
     const m = Math.min(a, c, d, e)
-    if (m === a) p.x = b.x0 - R
-    else if (m === c) p.x = b.x1 + R
-    else if (m === d) p.z = b.z0 - R
-    else p.z = b.z1 + R
+    if (m === a) p.x = b.x0 - r
+    else if (m === c) p.x = b.x1 + r
+    else if (m === d) p.z = b.z0 - r
+    else p.z = b.z1 + r
   }
 
   // a ring wall: kept to whichever side of it you're on, except through a gate
   private wall(ring: Ring) {
+    const r = R * this.size
     const p = this.pos, ex = p.x - ring.x, ez = p.z - ring.z, d = Math.hypot(ex, ez)
     // (over it, flying: the glass is game.ts's)
-    if (d < 1e-6 || !inWall(ring, p.x, p.y, p.z, R)) return
-    const to = d < ring.r ? ring.r - ring.w - R : ring.r + ring.w + R
+    if (d < 1e-6 || !inWall(ring, p.x, p.y, p.z, r)) return
+    const to = d < ring.r ? ring.r - ring.w - r : ring.r + ring.w + r
     p.x = ring.x + (ex / d) * to
     p.z = ring.z + (ez / d) * to
     const vn = (this.vel.x * ex + this.vel.z * ez) / d
@@ -519,9 +530,10 @@ export class Walker {
   }
 
   private disc(c: Disc) {
+    const r = R * this.size
     const p = this.pos
-    if (p.y + 1.8 < c.y0 || p.y > c.y1) return
-    const ex = p.x - c.x, ez = p.z - c.z, d = Math.hypot(ex, ez), m = c.r + R
+    if (p.y + 1.8 * this.size < c.y0 || p.y > c.y1) return
+    const ex = p.x - c.x, ez = p.z - c.z, d = Math.hypot(ex, ez), m = c.r + r
     if (d >= m || d < 1e-6) return
     p.x = c.x + (ex / d) * m
     p.z = c.z + (ez / d) * m
@@ -532,6 +544,7 @@ export class Walker {
   // the colliders within reach of the camera's arm, once a frame
   private gather(w: WalkWorld) {
     this.nb = this.nd = 0
+    if (this.size > 2) return
     for (const b of w.cistern.walls) this.nearBox(b)
     for (const b of w.boxes) this.nearBox(b)
     if (w.house) for (const b of w.house) this.nearBox(b)
@@ -553,7 +566,7 @@ export class Walker {
 
   // is a point (base frame) inside something the camera shouldn't go into?
   private solid(x: number, y: number, z: number, w: WalkWorld) {
-    const m = 0.22
+    const s = this.size, m = 0.22 * s
     for (let i = 0; i < this.nb; i++) {
       const b = this.nearBoxes[i]
       if (x > b.x0 - m && x < b.x1 + m && z > b.z0 - m && z < b.z1 + m && y > b.y0 - m && y < b.y1 + m) return true
@@ -562,11 +575,13 @@ export class Walker {
       const c = this.nearDiscs[i]
       if (y > c.y0 - m && y < c.y1 + m && Math.hypot(x - c.x, z - c.z) < c.r + m) return true
     }
-    if (w.ring && inWall(w.ring, x, y, z, m)) return true
-    if (w.rings) for (const r of w.rings) if (inWall(r, x, y, z, m)) return true
-    if (w.ceils) for (const c of w.ceils) if (y > levelAt(c, x, z) - 0.45) return true // (clear of the beams under it)
+    if (s <= 2) {
+      if (w.ring && inWall(w.ring, x, y, z, m)) return true
+      if (w.rings) for (const r of w.rings) if (inWall(r, x, y, z, m)) return true
+      if (w.ceils) for (const c of w.ceils) if (y > levelAt(c, x, z) - 0.45) return true // (clear of the beams under it)
+    }
     // (the ground's only worth looking up near your feet's level: the camera's usually well over it)
-    return y < this.pos.y + 1.2 && y < this.groundAt(x, y + 1, z, w) + 0.25
+    return y < this.pos.y + 1.2 * s && y < this.groundAt(x, y + s, z, w) + 0.25 * s
   }
 
   // The camera, in the base's frame: over your shoulder, or through your visor. dt: real seconds since the last call.
@@ -575,33 +590,33 @@ export class Walker {
     const shownY = this.pos.y + this.lagY
     if (this.firstPerson) {
       // the eye rides the hips (the gait's rise and fall, the crouch on landing), a little damped
-      pos.copy(this.pos).setY(shownY + EYE + this.suit.bob * 0.7).addScaledVector(_r.set(F.x, 0, F.z).normalize(), 0.1)
+      pos.copy(this.pos).setY(shownY + (EYE + this.suit.bob * 0.7) * this.size).addScaledVector(_r.set(F.x, 0, F.z).normalize(), 0.1 * this.size)
     } else {
       // the pivot over the right shoulder: its offset from you is on a stiff spring (tighter across than up and down),
       // so a step, a turn of the view or flying's lift are eased, but it moves with you exactly. (Sprung in the world, it
       // trailed 2v/k behind, metres in a fall, and by a little more or less each frame when frames came unevenly: you
       // juddered on the screen at speed, and past 5 m it snapped back, again and again, all the way down.)
       const right = _r.set(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw))
-      _p.set(0, shownY - this.pos.y + 1.62 + 0.45 * this.flyFast, 0).addScaledVector(right, 0.5)
+      _p.set(0, shownY - this.pos.y + (1.62 + 0.45 * this.flyFast) * this.size, 0).addScaledVector(right, 0.5 * this.size)
       if (!this.pivotSet) this.pivotOff.copy(_p), this.pivotV.set(0, 0, 0), (this.pivotSet = true)
       const h = Math.min(dt, 0.05)
       this.pivotOff.x = spring(this.pivotOff.x, _p.x, this.pivotV, 'x', 16, h)
       this.pivotOff.y = spring(this.pivotOff.y, _p.y, this.pivotV, 'y', 9, h)
       this.pivotOff.z = spring(this.pivotOff.z, _p.z, this.pivotV, 'z', 16, h)
       this.pivot.copy(this.pos).add(this.pivotOff)
-      const want = 2.9 + 0.6 * this.kick + 1.3 * this.flyFast
+      const want = (2.9 + 0.6 * this.kick + 1.3 * this.flyFast) * this.size
       // pull in to the first thing in the way (marched out from the pivot), and ease back out
       let reach = want
       const w = this.world
       if (w) {
         this.gather(w)
-        if (this.solid(this.pivot.x, this.pivot.y, this.pivot.z, w)) reach = 0.4
+        if (this.solid(this.pivot.x, this.pivot.y, this.pivot.z, w)) reach = 0.4 * this.size
         else
           for (let s = 1; s <= 14; s++) {
             const t = (s / 14) * want
             _t.copy(this.pivot).addScaledVector(F, -t)
             if (this.solid(_t.x, _t.y, _t.z, w)) {
-              reach = Math.max(0.4, t - 0.3)
+              reach = Math.max(0.4 * this.size, t - 0.3 * this.size)
               break
             }
           }

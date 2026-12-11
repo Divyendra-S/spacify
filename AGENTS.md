@@ -352,12 +352,12 @@ isle and its neighbours: Frostpeak (north-west: a snowy mountain with a summit c
 lodge village round a fire, a hot spring, a frozen pond, pines, a woodcutter's isle, a bell on a high isle) and Haven
 (south-east: a town of tiled two-storey houses on a ring road, a plaza with a fountain and stalls, a clock
 tower, a tavern, docks with two airships tied up; a third airship flies a loop through all three regions). Mirrormere
-(south-west) is the strange one: an isle that's a crater of black glass round a lake, columns of basalt round its shore
-and out of its water (one a stair up out of it), stalks of light, a town of salvaged houseboats under neon moored along
+(south-west) is the strange one, after water-world: a bowl of pale stone hexagons round a clear turquoise lagoon over
+white sand, columns of limestone round its shore and out of its water (one a stair up out of it), stalks of light, a town of salvaged houseboats under neon moored along
 boardwalks from a hub (a pavilion under a glass dome, a fire) to a market barge, three isles floating over it pouring
 falls into it, a spout that throws you up onto the lowest (and a high board to dive off it), the Halo (a ring of metal
-hung over the west islet, pouring thirty streams round a monolith), and the lake's floor a drowned engine whose seams
-light up. M opens the map (`atlas.ts`): every isle, you on it, and travel to ten stops (the regions, the Grove, the
+hung over the west islet, pouring thirty streams round a monolith), and a mosaic on the lagoon's floor round the hub whose
+rings light up at night. M opens the map (`atlas.ts`): every isle, you on it, and travel to ten stops (the regions, the Grove, the
 Observatory, Highkeep, the farm, the camp, the old temple), by a click or 0–9. Until you first open it, a line at the start says where all this is. `main.ts` loads it instead of
 the world and the game (both are dynamic imports), and `isles.ts` runs its own small loop on the same renderer, composer, floating origin, walker, suit,
 shadows and lamp decals, under the dome's painter light (`airUniforms`, `uLook` 1, bloom at 2.2·K). Gravity is 7 m/s²,
@@ -372,9 +372,9 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   so a region's ground and grass are only right near it; where that map has no isle (another region's, or the outer
   scenery, seen from here) the land shader draws plain meadow. Frostpeak's snow is `snowAt()` (`SNOW_GLSL`, in the lit GLSL:
   it also turns the ground's bounce light white), by distance from its region's centre. Mirrormere's top is `lakeTop()`
-  (a ridge, its islets, the notch it spills by; under water you stand chest-deep, swimming), and its glass is
-  `crater()` and `hexCell()` (`CRATER_GLSL`: the ground's hexagons and their lit seams, and the lake's floor); its
-  columns are `S.basalt`. Change the land there and nowhere
+  (a ridge, its islets, the notch it spills by; under water you stand chest-deep, swimming), and its stone is
+  `crater()` and `hexCell()` (`CRATER_GLSL`: the ground's hexagons, sand at the shore, seams lit only at night, and the
+  lake's floor); its columns are `S.basalt`. Change the land there and nowhere
   else. Hills are `HILLS` on the main isle and an isle's own `hills`. Level ground (squares, yards, a house's footprint,
   the mill's and lighthouse's feet) is `FLATS`; what stands where is in `shape.ts` too.
 - Each isle is a grass top and a rock shell hung from its rim (`land.ts`). The shell's first ring is the top's own edge:
@@ -403,7 +403,7 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
   water's own shader from a uniform array (`uFish`, moved by `swim()`; they flee you, and rise to make rings). E by the
   boat gets you in (W/S row, A/D turn, E ashore): it carries you, and stands you on a level that moves with it.
   Mirrormere's lake is the same program in a sheet of its own with its own uniforms (`bodyUniforms()`): longer waves,
-  the drowned engine on its floor (`uLagoon`, the dial round the hub `uMosaic`), where falls land churned white
+  clear over white sand and sea grass (`uLagoon`; a mosaic of tiles round the hub, `uMosaic`), where falls land churned white
   (`uFoot`, and `uRing` for the Halo's), glowing where it's stirred at night, its own fish; the mirror goes to
   whichever water is near and in view (`uMirror`), and sees that region's meshes only (swapped in `isles.ts` as you
   cross over). Mist off its falls is a `Sparks` (`mist`), kept out of the mirror: dim and additive, it'd read as dark.
@@ -478,8 +478,7 @@ slams; N night, R rain, T lets time pass (also buttons); M the map; K sound.
 - At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room: 60–90 draws,
   2.9–4.1M triangles (the most at the start, both regions in view), 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
   plaza 57–89 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
-pass (the frame, its mirror, both cascades, as the village's start now counts 5.4M): 64–145 draws and 5.4M triangles,
-the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
+pass (the frame, its mirror, both cascades): 111–116 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
   so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
 
 ### Per-frame code

@@ -99,19 +99,24 @@ const FRAG = /* glsl */ `
       alb = mix(alb, mix(snowCol(xz, n), vec3(0.56, 0.54, 0.56), smoothstep(0.15, 0.55, m.g) * 0.7), snow * (1.0 - m.a) * smoothstep(0.38, 0.62, n.y));
       // the rock comes through where it's steep
       alb = mix(alb, vec3(0.42, 0.37, 0.44), smoothstep(0.55, 0.35, n.y));
-      // Mirrormere: black glass in hexagons (the tops of columns, worn level), dark at their seams, some seams alight
-      // with pulses running out from the lake's middle; glossy, the sun glinting off it; wet black by the water
+      // Mirrormere (after water-world's lagoon): pale stone in hexagons (the tops of columns, worn level), cream and
+      // white, an aqua or a gold one here and there; sand where it goes down to the water, darker where it's wet; by
+      // night some seams alight, pulses running out from the lagoon's middle
       float cr = crater(xz);
       if (cr > 0.0) {
         vec3 hx = hexCell(xz / 1.7);
         float id = fract(sin(dot(hx.yz, vec2(12.9898, 78.233))) * 43758.5453);
-        vec3 glass = mix(vec3(0.05, 0.055, 0.075), vec3(0.13, 0.13, 0.16), id) * (0.8 + 0.4 * nz2(xz * 0.45));
-        glass *= mix(0.45, 1.0, smoothstep(0.015, 0.05, hx.x)) * mix(0.6, 1.0, smoothstep(${(LAKE_W + 0.02).toFixed(2)}, ${(LAKE_W + 0.35).toFixed(2)}, vW.y));
-        float vein = (1.0 - smoothstep(0.0, 0.03, hx.x)) * smoothstep(0.58, 0.7, nz(hx.yz * 0.11 + 3.0));
+        vec3 pave = mix(vec3(0.78, 0.74, 0.65), vec3(0.93, 0.9, 0.83), id) * (0.9 + 0.2 * nz2(xz * 0.45));
+        pave = mix(pave, vec3(0.16, 0.6, 0.62), step(0.94, id));
+        pave = mix(pave, vec3(0.92, 0.64, 0.22), step(id, 0.03));
+        pave *= mix(0.62, 1.0, smoothstep(0.015, 0.05, hx.x));
+        float shore = 1.0 - smoothstep(${(LAKE_W + 0.2).toFixed(2)}, ${(LAKE_W + 1.1).toFixed(2)}, vW.y);
+        vec3 sand = vec3(0.86, 0.8, 0.66) * (0.9 + 0.14 * nz(xz * 0.7)) * mix(0.7, 1.0, smoothstep(${(LAKE_W + 0.02).toFixed(2)}, ${(LAKE_W + 0.3).toFixed(2)}, vW.y));
+        pave = mix(pave, sand, shore);
+        float vein = (1.0 - smoothstep(0.0, 0.03, hx.x)) * smoothstep(0.58, 0.7, nz(hx.yz * 0.11 + 3.0)) * (1.0 - shore);
         float pulse = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(distance(xz, vec2(${LAKE.x.toFixed(1)}, ${LAKE.z.toFixed(1)})) * 0.09 - uNow * 1.3), 3.0);
-        alb = mix(alb, glass, cr);
-        vec3 V = -normalize(vPos);
-        emit += (vec3(0.12, 0.8, 1.0) * vein * pulse * mix(0.5, 1.7, uNight) + uSunTint * pow(max(dot(reflect(-V, n), uSun), 0.0), 50.0) * 0.6) * cr;
+        alb = mix(alb, pave, cr);
+        emit += vec3(0.12, 0.8, 1.0) * vein * pulse * 1.7 * uNight * cr;
       }
     } else if (s == ${S.wild}) {
       alb = specks(grassCol(xz * 1.3 + 50.0), xz, smoothstep(0.55, 0.8, nz(xz * 0.03)) * 0.6);
@@ -254,17 +259,19 @@ const FRAG = /* glsl */ `
       emit = vec3(1.0, 0.82, 0.45) * star * (0.8 + 2.2 * uNight) + vec3(0.25, 0.22, 0.5) * band * 0.15 * (0.3 + uNight);
       ao = 1.0;
     } else if (s == ${S.basalt}) {
-      // a column of basalt: black glass, cracked across; the edge of its top alight, and on some, light running up its
+      // a column of limestone (water-world's stacks): pale, banded, weathered and cracked across, darker and greener
+      // at the water; green over its top. By night the edge of its top alight, and on some, light running up its
       // corners (vCol.r: a number of its own)
-      vec3 V = -normalize(vPos);
       float id = vCol.r;
       float crack = smoothstep(0.8, 0.88, nz(vec2(vW.y * 0.8 + id * 40.0, (vW.x + vW.z) * 0.25)));
-      alb = mix(vec3(0.05, 0.055, 0.075), vec3(0.14, 0.14, 0.17), nz2(vec2(vW.x + vW.z, vW.y * 0.6) * 0.5 + id * 9.0)) * (1.0 - 0.6 * crack);
+      float band = nz(vec2(vW.y * 0.3 + id * 7.0, 0.21 + id));
+      alb = mix(vec3(0.64, 0.6, 0.52), vec3(0.9, 0.87, 0.79), smoothstep(0.3, 0.7, band)) * (0.85 + 0.25 * nz2(vec2(vW.x + vW.z, vW.y * 0.6) * 0.5 + id * 9.0)) * (1.0 - 0.45 * crack);
+      alb = mix(alb, vec3(0.3, 0.36, 0.24), (1.0 - smoothstep(${(LAKE_W - 0.3).toFixed(2)}, ${(LAKE_W + 1.4).toFixed(2)}, vW.y)) * 0.75);
       float cap = smoothstep(0.85, 0.95, n.y), rim = cap * smoothstep(0.78, 0.84, length(vUv - 0.5) * 2.0);
+      alb = mix(alb, vec3(0.2, 0.42, 0.12) * (0.8 + 0.4 * nz(vW.xz * 0.5)), cap * (1.0 - rim * 0.6));
       float corner = (1.0 - cap) * (1.0 - smoothstep(0.01, 0.035, abs(fract(vUv.x * 6.0 + 0.5) - 0.5))) * step(id, 0.4);
       float run = 0.25 + 0.75 * pow(0.5 + 0.5 * sin(vW.y * 0.5 - uNow * 2.2 + id * 40.0), 4.0);
-      emit = vec3(0.12, 0.8, 1.0) * (rim * 0.9 + corner * run * 1.4 + crack * 0.25 * step(id, 0.4)) * mix(0.55, 1.6, uNight);
-      emit += uSunTint * pow(max(dot(reflect(-V, n), uSun), 0.0), 40.0) * 0.5;
+      emit = vec3(0.12, 0.8, 1.0) * (rim * 0.9 + corner * run * 1.4 + crack * 0.25 * step(id, 0.4)) * 1.6 * uNight;
       ao = mix(0.7, 1.0, smoothstep(0.0, 1.5, lift));
     } else if (s == ${S.thatch}) {
       alb = vCol * (0.8 + 0.35 * nz2(vec2(vW.x + vW.z, vW.y * 4.0) * 0.5));

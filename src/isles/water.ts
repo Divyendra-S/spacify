@@ -59,7 +59,7 @@ export function buildWater() {
   }
   const uniforms = bodyUniforms(W, waves(0.35, 1.4, 0.8), [STREAM.x0, STREAM.z0, STREAM.x1, STREAM.z1], STREAM.half, new THREE.Vector3(0.46, 0.12, 0.085), new THREE.Color(0.06, 0.15, 0.27).multiplyScalar(2.3), 0)
   const oc = Math.cos(OUTFLOW.a), os = Math.sin(OUTFLOW.a), oR = rimAt(LAKE, OUTFLOW.a)
-  const lakeU = bodyUniforms(LAKE_W, waves(0.5, 5.5, 6), [LAKE.x + oc * (oR - 24), LAKE.z + os * (oR - 24), OUTFLOW.x, OUTFLOW.z], OUTFLOW.half, new THREE.Vector3(0.36, 0.09, 0.06), new THREE.Color(0.02, 0.12, 0.2).multiplyScalar(2.3), 1)
+  const lakeU = bodyUniforms(LAKE_W, waves(0.5, 5.5, 6), [LAKE.x + oc * (oR - 24), LAKE.z + os * (oR - 24), OUTFLOW.x, OUTFLOW.z], OUTFLOW.half, new THREE.Vector3(0.52, 0.07, 0.028), new THREE.Color(0.002, 0.13, 0.5).multiplyScalar(2.8), 1)
   // the sheet: a disc for the pond and a strip down the stream
   const len = Math.hypot(STREAM.x1 - STREAM.x0, STREAM.z1 - STREAM.z0)
   const strip = new THREE.PlaneGeometry(len, 2 * STREAM.half + 2, 1, 1)
@@ -185,32 +185,38 @@ export function buildWater() {
           bed = mix(bed, vec3(0.16, 0.28, 0.1), smoothstep(0.55, 0.75, nz(b * 0.05)) * 0.7);
           float glow = 0.0; // (the drowned engine's light, seen through the water)
           if (uLagoon > 0.5) {
-            // Mirrormere's floor: a drowned engine. Basalt in hexagons, as the shore's; its seams alight, in pulses running
-            // out from the hub. Round the hub, a dial: rings, a band of marks turning one
-            // way and a band of glyphs the other
-            vec3 hx = hexCell(b / 1.7);
-            float id = fract(sin(dot(hx.yz, vec2(12.9898, 78.233))) * 43758.5453);
-            bed = mix(vec3(0.07, 0.08, 0.1), vec3(0.2, 0.21, 0.24), id) * mix(0.45, 1.0, smoothstep(0.015, 0.05, hx.x));
+            // Mirrormere's floor, after water-world's: pale sand, mottled and rippled, sea grass in patches; round the hub a
+            // mosaic in small tiles (a twelve-petalled flower out from it, bands of gold, deep blue, aqua and cream); by
+            // night its gold rings alight
+            bed = vec3(0.86, 0.8, 0.66) * (0.86 + 0.2 * (nz(b * 0.13) * 0.6 + nz2(b * 0.5) * 0.4));
+            bed *= 1.0 + 0.07 * sin(dot(b, vec2(2.1, 1.3)) + nz(b * 0.2) * 6.0);
+            bed = mix(bed, vec3(0.09, 0.2, 0.12) * (0.85 + 0.3 * nz2(b * 0.4)), smoothstep(0.6, 0.72, nz(b * 0.035 + 7.0)) * 0.85);
             vec2 hq = b - uMosaic.xy;
-            float rh = length(hq), wave = pow(0.5 + 0.5 * sin(rh * 0.09 - uNow * 1.3), 3.0);
-            glow = (1.0 - smoothstep(0.0, 0.035, hx.x)) * smoothstep(0.45, 0.6, nz(hx.yz * 0.09 + 1.0)) * (0.25 + 0.75 * wave);
-            float rr = rh - uMosaic.z;
-            if (rr > -0.5 && rr < 17.0) {
-              float a = atan(hq.y, hq.x) / 6.2832;
-              float ring = 0.0;
-              for (int k = 0; k < 4; k++) ring = max(ring, 1.0 - smoothstep(0.08, 0.22, abs(rr - vec4(0.0, 5.0, 11.0, 16.5)[k])));
-              float tick = (1.0 - smoothstep(0.04, 0.1, abs(fract(a * 96.0 + uNow * 0.4) - 0.5) * 2.0)) * step(0.6, rr) * step(rr, 4.4) * mix(0.5, 1.0, step(0.75, fract(a * 24.0 + uNow * 0.1)));
-              float gs = floor(a * 40.0 - uNow * 0.25), gl = fract(a * 40.0 - uNow * 0.25), gy = (rr - 5.0) / 6.0;
-              float glyph = step(5.6, rr) * step(rr, 10.4) * step(0.12, gl) * step(gl, 0.88) * step(0.5, fract(sin(gs * 12.9898 + floor(gy * 4.0) * 78.233) * 43758.5453));
-              glow = max(glow, ring + tick * 0.8 + glyph * 0.45 * (0.6 + 0.4 * wave));
-              bed = mix(bed, vec3(0.1, 0.11, 0.13), step(-0.5, rr) * step(rr, 17.0) * 0.6);
+            float rr = length(hq) - uMosaic.z;
+            if (rr > -0.5 && rr < 18.0) {
+              float a = atan(hq.y, hq.x), ring = floor(rr / 0.9), nt = floor((uMosaic.z + ring * 0.9) * 6.2832 / 0.9);
+              float ta = (a / 6.2832 + 0.5) * nt + mod(ring, 2.0) * 0.5;
+              vec2 cell = vec2(ring, floor(ta)), f = vec2(fract(rr / 0.9), fract(ta));
+              float h = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+              float grout = smoothstep(0.0, 0.08, min(f.x, 1.0 - f.x)) * smoothstep(0.0, 0.08, min(f.y, 1.0 - f.y));
+              vec3 cream = vec3(1.0, 0.93, 0.76), teal = vec3(0.02, 0.3, 0.36), aqua = vec3(0.1, 0.56, 0.62), deep = vec3(0.015, 0.11, 0.3), gold = vec3(0.98, 0.58, 0.1);
+              float u = rr / 18.0, petal = cos(a * 12.0) * 0.5 + 0.5;
+              vec3 c = mix(cream, mix(teal, aqua, h), step(u, 0.12 + 0.45 * pow(petal, 1.2)));
+              float rings = step(abs(u - 0.04), 0.035) + step(abs(u - 0.78), 0.035);
+              c = mix(c, gold, rings);
+              c = mix(c, deep, step(abs(u - 0.7), 0.035) + step(abs(u - 0.97), 0.03));
+              c = mix(c, mix(aqua, cream, step(0.5, fract(ta * 0.5))), step(abs(u - 0.88), 0.05));
+              c *= 0.86 + 0.24 * fract(h * 7.3);
+              float edge = smoothstep(-0.5, 0.0, rr) * (1.0 - smoothstep(17.5, 18.0, rr));
+              bed = mix(bed, mix(vec3(0.5, 0.5, 0.46), c, grout), edge);
+              glow = rings * edge * grout * uNight;
             }
           }
           float cc = abs(nz(b * 0.21 + uNow * vec2(0.012, 0.008)) - nz2(b * 0.26 - uNow * vec2(0.01, 0.014)));
           float caust = 0.55 + 1.7 * (1.0 - smoothstep(0.0, 0.05, cc)) * (1.0 - smoothstep(0.3, 2.0, d2) * 0.5);
           float sun = sunShadow(vPos + vec3(0.0, -d2, 0.0), vec3(0.0, 1.0, 0.0)) * cloudShadow(b + uEye.xz);
           vec3 bedL = bed * (uSunTint * 3.4 * Lw.y * sun * caust * exp(-uAbsorb * pathSun) + uSkyCol * 0.55 * exp(-uAbsorb * d2)) * exp(-uAbsorb * pathView);
-          vec3 refr = bedL + uScatter * (1.0 - exp(-0.9 * (pathView + pathSun * 0.5) * vec3(0.7, 1.0, 1.25))) * mix(0.5, 1.0, sun);
+          vec3 refr = bedL + uScatter * (1.0 - exp(-mix(0.9, 0.12, uLagoon) * (pathView + pathSun * 0.5) * vec3(0.7, 1.0, 1.25))) * mix(0.5, 1.0, sun); // (the lagoon's clear: its deep blue comes slowly)
           // koi: each at its own depth, where the refracted ray meets it; a body like an egg, a tail that swishes
           for (int i = 0; i < ${FISH}; i++) {
             vec4 f = uFish[i];

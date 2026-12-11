@@ -557,7 +557,8 @@ slams; Z senses the guards through walls; J the journal; N night, R rain, T lets
   skystone stolen and broken in three). Lift the belfry's key from Brandt, captain of the watch (E from behind him
   unseen, or off him once he's down: `Watch.canLift`), climb the clock tower into its belfry (its colliders leave it
   open between four posts) and take the shard: the bell, and the whole watch after you (`Watch.uproar()`). Too heavy
-  to fly with, and the map won't take you while a guard chases you (`Watch.chased`); beaten or fallen into the
+  to fly with, and the map won't take you while a guard chases you (`Watch.chased`, not counting one who's down; the
+  objective says which, in red while they're after you and green with an M prompt once they've given up); beaten or fallen into the
   clouds, it's back in the belfry. Home, E at the shrine sets it there (it floats by the star) and pays 50 coins.
   Purses lie on Haven's stalls' counters and its houses' tables (`PURSES`, pushed where those are built): taken
   where a guard sees, the alarm (`Watch.theft`); lost if you're beaten, banked as you come home (and they're back).

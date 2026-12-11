@@ -574,13 +574,16 @@ export class Heist {
       for (let i = 0; i < this.purses.length && !s; i++) if (this.purses[i].visible && P.distanceToSquared(_v.copy(this.purses[i].position).setY(this.purses[i].position.y - 0.8)) < 1.4) s = `take the purse (${this.worth[i]} coins)`
       for (let i = 0; i < this.builds.length && !s; i++) if (!(this.built & (1 << i)) && Math.hypot(P.x - this.builds[i].x, P.z - this.builds[i].z) < 2.2) s = `build ${this.builds[i].name} (${this.builds[i].cost} coins)`
     }
-    this.prompt = s && `<kbd>E</kbd> ${s}`
-    // the objective, at the top
+    this.prompt = s ? `<kbd>E</kbd> ${s}` : this.carrying && !home && !this.watch.chased ? '<kbd>M</kbd> travel home with the shard (pick the village)' : ''
+    // the objective, at the top (carrying a shard away from home: whether the watch is still after you, and what to do)
+    const run = this.watch.chased
+      ? '<i class="hot">The watch is after you: get out of their sight (round a corner, into a house, up high, or smoke) and they give up in a few seconds</i>'
+      : '<i class="ok">Nobody’s after you now: <kbd>M</kbd> and travel to the village</i>'
     const goal = this.raidT >= 0 ? (this.carrier ? (this.forCoins ? `${TOWN[this.from]}'s raiders have ${this.loot} coins from the coffer: stop the one running with them before they're back over the bridge` : `${TOWN[this.from]}'s raiders have its shard: stop the one running with it before they're back over the bridge`) : `Raiders from ${TOWN[this.from]} are after ${this.forCoins ? 'the village\'s coffer' : 'its shard'}: keep them from the shrine`)
-      : r1 ? `Bring ${r1.name}'s shard home to the shrine: too heavy to fly with, and no map while the watch is after you`
+      : r1 ? (home ? `Set ${r1.name}'s shard in the shrine in the square: <kbd>E</kbd> there` : `Bring ${r1.name}'s shard home to the shrine (too heavy to fly with). ${run}`)
       : this.stage === KEY ? 'Lift the belfry\'s key from Brandt, captain of Haven\'s watch (on the ring road): from behind him, unseen, or off him once he\'s down'
       : this.stage === SHARD ? 'Climb Haven\'s clock tower to its belfry and take the shard'
-      : this.stage === HOME ? 'Bring the shard home to the shrine: too heavy to fly with, and no map while the watch is after you'
+      : this.stage === HOME ? (home ? 'Set the shard in the shrine in the square: <kbd>E</kbd> there' : `Bring the shard home to the shrine (too heavy to fly with). ${run}`)
       : this.stage === DONE && left ? `${left === 1 ? 'One shard' : 'Two shards'} to go. ${this.rivals.filter(r => !r.state).map(r => r.where).join('; ')}: a champion stands guard, and ward lanterns stop fliers near (E puts one out)`
       : this.stage === DONE && this.built !== (1 << this.builds.length) - 1 ? 'Build the village up with Haven\'s coins: E at a plot round the square or by the bridges'
       : ''

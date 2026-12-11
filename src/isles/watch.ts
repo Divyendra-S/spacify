@@ -175,7 +175,7 @@ export class Watch implements Eyes {
   }
   /** Is any of them after you? */
   get chased() {
-    for (const g of this.guards) if (g.state === CHASE) return true
+    for (const g of this.guards) if (g.state === CHASE && !this.down(g)) return true // (not one you've put down)
     return false
   }
 

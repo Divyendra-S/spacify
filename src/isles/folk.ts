@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { clone as cloneRig } from 'three/addons/utils/SkeletonUtils.js'
 import { Person, type FolkModels, type FolkSpec } from '../city/folk'
 import type { Character } from '../people/cast'
-import { BARGE, BRIDGES, CAMP, CLOCK, DOCK, RING, FAR, FARMI, HOUSEBOATS, HUB, KEEP, KEEPI, ORCHI, PADDOCK, FIRE, FOUNTAIN, FROST2, FROST_SQ, HAVEN, HAVEN_SQ, ICE, JETTY, LEDGE, LIGHTHOUSE, MARKET_SQ, PATHS, PLAZA, POND, SPRING, SQUARES, TENT, WINDMILL, discs, groundY, regionOf } from './shape'
+import { BARGE, BRIDGES, CAIRN, CAMP, CLOCK, DOCK, RING, FAR, FARMI, HOUSEBOATS, HUB, ISLETS, KEEP, KEEPI, ORCHI, PADDOCK, FIRE, FOUNTAIN, FROST, FROST2, FROST_SQ, HAVEN, HAVEN_SQ, ICE, JETTY, LEDGE, LIGHTHOUSE, MARKET_SQ, PATHS, PLAZA, POND, SHRINE, SPRING, SQUARES, TENT, WINDMILL, discs, groundY, regionOf } from './shape'
 import { ABOUT, CHAT, FLOATING, FLUNG, HELLO, LANDED, NIGHT, PAIRS, PLACE_NAME, TALKS, answer, type Place, type Topic } from './talk'
 
 // Who lives here, and who you can be (AGENTS.md "The Isles"): eight villagers made from Quaternius' figures (CC0; see
@@ -90,6 +90,12 @@ const PEOPLE: Spec[] = [
   { name: 'Sigrun', look: 'huntress', hue: 3.0, at: [FROST_SQ.x, FROST_SQ.z] },
   { name: 'Ottar', look: 'peasant', hue: 5.0, at: [FROST_SQ.x, FROST_SQ.z] },
   { name: 'Brynja', look: 'maid', hue: 1.0, at: [FROST_SQ.x, FROST_SQ.z] },
+  // (Frostpeak's watch, in its colours: up and down the way to the ledge, the ledge to near the top, a post where the
+  // way leaves the square, and its champion at the cairn, over the shard: watch.ts, heist.ts)
+  { name: 'Ingrid', look: 'huntress', hue: 3.6, home: toward([CAIRN.x + 1.6, CAIRN.z + 1.6], [LEDGE.x, LEDGE.z]), job: 'champion' },
+  { name: 'Torvald', look: 'ranger', hue: 3.6, job: 'patrol', beat: [[FROST_SQ.x - 5, FROST_SQ.z - 5], [FROST.x + 14, FROST.z + 6], [FROST.x + 15, FROST.z - 4], [FROST.x + 4, FROST.z - 6], [LEDGE.x + 2, LEDGE.z + 1.5], [FROST.x + 4, FROST.z - 6], [FROST.x + 15, FROST.z - 4], [FROST.x + 14, FROST.z + 6]], speed: 1.1, pause: 2 },
+  { name: 'Astrid', look: 'huntress', hue: 3.6, job: 'patrol', beat: [[LEDGE.x - 2, LEDGE.z - 2], [FROST.x - 12, FROST.z - 18], [FROST.x - 18, FROST.z - 27], [FROST.x - 12, FROST.z - 18]], speed: 0.9, pause: 3 },
+  { name: 'Leif', look: 'ranger', hue: 3.6, home: toward([FROST_SQ.x - 7, FROST_SQ.z - 6], [FROST_SQ.x, FROST_SQ.z]), job: 'guard' },
   // Haven: three at the stalls, a musician by the fountain, the guard at the clock tower's door, the harbour master and
   // two hauling crates at the docks, a sweeper, a reader, children round the fountain, the tavern's keepers, four about
   { name: 'Mabel', look: 'baker', hue: 0.3, home: toward(at(HAVEN_SQ, 1.2, 11.35), SQ), job: 'stall' },
@@ -148,14 +154,27 @@ const PEOPLE: Spec[] = [
   { name: 'Pebble', look: 'peasant', hue: 0.5, kid: true, job: 'swim', beat: circle({ x: HUB.x - 13, z: HUB.z + 31 }, 4.5, 12, Math.PI), speed: 1.7 },
   { name: 'Willa', look: 'huntress', hue: 5.9, job: 'swim', beat: [[HUB.x + 13, HUB.z + 22], [HUB.x + 13, HUB.z + 62]], speed: 1.0, pause: 2 },
   { name: 'Ferris', look: 'baker', hue: 2.7, job: 'sweep', beat: [[HUB.x, HUB.z + 20], [HUB.x, HUB.z + 45], [HUB.x, HUB.z + 70], [HUB.x, HUB.z + 45]], speed: 0.6, pause: 4 },
+  // (Mirrormere's watch: along the west and south boardwalks, and its champion on the west islet, over the shard)
+  { name: 'Corvin', look: 'ranger', hue: 5.0, home: face(ISLETS[1].x + 4.2, ISLETS[1].z - 0.6, HUB.x, HUB.z), job: 'champion' },
+  { name: 'Maren', look: 'huntress', hue: 5.0, job: 'patrol', beat: [[HUB.x - 17, HUB.z], [HUB.x - 58, HUB.z]], speed: 1.1, pause: 2.5 },
+  { name: 'Dace', look: 'ranger', hue: 5.0, job: 'patrol', beat: [[HUB.x, HUB.z + 17], [HUB.x, HUB.z + 62]], speed: 1.0, pause: 2.5 },
   ...(['Brook:maid:3.7', 'Ambrose:farmer:5.4', 'Tamsin:lass:2.4'].map(w => {
     const [name, look, hue] = w.split(':')
     return { name, look, hue: +hue, at: [HUB.x, HUB.z + 9.5] as XZ }
   })),
+  // raiders, out of sight till a rival town sends them for its shard (heist.ts: at dusk, over a bridge)
+  ...(['Vesper:ranger', 'Sloane:huntress', 'Rook:ranger'].map(w => {
+    const [name, look] = w.split(':')
+    return { name, look, hue: 0, home: face(PLAZA.x, PLAZA.z + 4, PLAZA.x, PLAZA.z), job: 'raider' }
+  })),
+  // the village's wardens, out of sight till they're taken on at the guard post (heist.ts): either side of the
+  // shrine, looking out; in a raid they go for the raiders (watch.ts)
+  { name: 'Garth', look: 'ranger', hue: 2.2, home: face(SHRINE.x - 3.4, SHRINE.z + 0.2, SHRINE.x - 12, SHRINE.z + 0.2), job: 'warden' },
+  { name: 'Tilda', look: 'huntress', hue: 2.2, home: face(SHRINE.x + 3.4, SHRINE.z - 0.6, SHRINE.x + 12, SHRINE.z - 0.6), job: 'warden' },
 ]
-const JOB_NAME: Record<string, string> = { swim: 'swimming', fisher: 'fisher', miller: 'miller', keeper: 'lighthouse keeper', stall: 'stallholder', music: 'musician', lodge: 'keeps the lodge', bathe: 'in the hot spring', skate: 'skater', chop: 'woodcutter', lookout: 'weather-watcher', play: 'child', guard: 'guard', shepherd: 'shepherd', tinker: 'tinker', pick: 'fruit picker', patrol: 'on patrol', captain: 'harbour master', haul: 'dockhand', sweep: 'sweeper', read: 'reader', tavern: 'tavern keeper' }
+const JOB_NAME: Record<string, string> = { swim: 'swimming', fisher: 'fisher', miller: 'miller', keeper: 'lighthouse keeper', stall: 'stallholder', music: 'musician', lodge: 'keeps the lodge', bathe: 'in the hot spring', skate: 'skater', chop: 'woodcutter', lookout: 'weather-watcher', play: 'child', guard: 'guard', shepherd: 'shepherd', tinker: 'tinker', pick: 'fruit picker', patrol: 'on patrol', champion: 'champion of the watch', captain: 'harbour master', raider: 'raider', warden: 'warden of the village', haul: 'dockhand', sweep: 'sweeper', read: 'reader', tavern: 'tavern keeper' }
 // who stays put at night (the rest gather: the village's fire, Frostpeak's, Haven's fountain)
-const STAY = new Set(['keeper', 'bathe', 'guard', 'patrol', 'lodge', 'skate'])
+const STAY = new Set(['keeper', 'bathe', 'guard', 'patrol', 'champion', 'lodge', 'skate', 'raider', 'warden'])
 const GATHER: Record<Place, { x: number; z: number; r: number; dr: number }> = {
   home: { x: FIRE.x, z: FIRE.z, r: FIRE.r + 0.2, dr: 0.9 },
   frost: { x: FROST_SQ.x, z: FROST_SQ.z, r: 2.3, dr: 0 },
@@ -253,11 +272,12 @@ export class IsleFolk {
     }
   }
 
-  /** The one you'd talk to: near, in front of you (fwd, level). */
+  /** The one you'd talk to: near, in front of you (fwd, level); not a raider, nor anyone lying knocked out. */
   nearest(you: THREE.Vector3, fwd: THREE.Vector3, max = 2.6) {
     let best: Person | null = null, bd = max
-    for (const p of this.people) {
-      const dx = p.pos.x - you.x, dz = p.pos.z - you.z, d = Math.hypot(dx, dz)
+    for (let i = 0; i < this.people.length; i++) {
+      const p = this.people[i], dx = p.pos.x - you.x, dz = p.pos.z - you.z, d = Math.hypot(dx, dz)
+      if (d > bd || this.who[i].go.down || this.who[i].job === 'raider') continue
       if (d < bd && Math.abs(p.pos.y - you.y) < 1.5 && (d < 0.9 || (dx * fwd.x + dz * fwd.z) / d > 0.3)) (bd = d), (best = p)
     }
     return best
@@ -284,6 +304,10 @@ export class IsleFolk {
     const where = w.spec.out ?? PLACE_NAME[w.place]
     return `${JOB_NAME[w.job ?? ''] ?? 'villager'} · ${where}`
   }
+  /** Whose they are ('home' for the outer isles' too). */
+  place(p: Person) {
+    return this.who[this.people.indexOf(p)].place
+  }
   /** Someone's job ('guard', 'patrol', 'stall'…). */
   job(p: Person) {
     return this.who[this.people.indexOf(p)]?.job
@@ -293,6 +317,13 @@ export class IsleFolk {
     const w = this.who[this.people.indexOf(p)], g = w.go
     if (on && !g.on && w.with) this.hush(w)
     ;(g.on = on), (g.x = x), (g.z = z), (g.v = v)
+  }
+  /** Off by the ways to (x, z) at v m/s, there facing (fx, fz), and kept there (heist.ts' raiders). */
+  send(p: Person, x: number, z: number, fx: number, fz: number, v: number) {
+    const w = this.who[this.people.indexOf(p)]
+    p.spec.home = face(x, z, fx, fz)
+    w.spec.speed = v
+    ;(w.state = 'wait'), (w.t = 0)
   }
   /** The watch's: knocked out (they lie where they fell, the clip watch.ts gives them held), or up again. */
   knock(p: Person, down: boolean) {
@@ -557,7 +588,7 @@ export class IsleFolk {
           else if (n === -1) (w.state = 'wait'), (w.t = w.spec.beat ? 0 : 6 + Math.random() * 8)
           else w.ri++
           if (w.ri >= w.route.length && w.state === 'walk') this.next(w)
-        } else (want = w.state === 'fire' && w.route.length - w.ri > 6 ? RUN : WALK), (hx = dx / d), (hz = dz / d)
+        } else (want = w.state === 'fire' && w.route.length - w.ri > 6 ? RUN : (!w.spec.beat && w.spec.speed) || WALK), (hx = dx / d), (hz = dz / d)
       } else if (w.state === 'fire') {
         // at the fire: facing it; some sway and wave to the music
         const g = GATHER[w.place]

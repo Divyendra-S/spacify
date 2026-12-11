@@ -68,8 +68,8 @@ are 65 shader programs, and none compile after load. Check new work against thos
   night's colours, the sun's path, the moon, stars, galaxy and aurora), `folk.ts` (who you can be, and the villagers;
   their models are `people/`), `talk.ts` (what they say, and answers to what you say), `regions.ts` (Frostpeak's,
   Haven's and Mirrormere's things), `atlas.ts` (the map and travel), `rain.ts` (rain, and Frostpeak's snow), `spells.ts` (your magic),
-  `watch.ts` (Haven's guards: what they see of you, and what they do about it), `heist.ts` (Haven's heist: the key,
-  the shard, purses, and the village built up with them).
+  `watch.ts` (the rival towns' guards: what they see of you, and what they do about it), `heist.ts` (the heists:
+  Haven's key, the three shards, wards, purses, the village built up with them, and the raids on it).
 
 ### The frame (`src/game.ts`, `src/view.ts`, `src/post.ts`)
 
@@ -455,7 +455,7 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   rig the gait drives), so `Suit.dress()` takes them as it takes the Grab3D ones, and they all move by the clips. Tab goes through them (`ll-isle-char`);
   the villagers are clones of the same eight (`loadIsleFolk()`), told apart by hair, colours and `uHue`; what they say
   about you goes by which you are (`ABOUT`).
-- Seventy-two villagers (`folk.ts`, the town's `Person`s on the figures above), each of a region. Some keep a place and do
+- Eighty-eight villagers (three of them raiders, out of sight till a raid, and two wardens, till they're taken on) (`folk.ts`, the town's `Person`s on the figures above), each of a region. Some keep a place and do
   something there (the fisher, the miller, the keeper, stallholders, musicians, the woodcutter chopping, a reader, the
   guard, the harbour master, two in the hot spring, the boat folk on their bows; `Person.arm` raises the arm for it);
   some keep a beat (skaters round the ice, children chasing round the fire or the fountain, scaled to 0.72, dockhands,
@@ -517,6 +517,11 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   (`sound.bell`) and Haven's notoriety goes up a star (they see you sooner; a star wears off every 90 s unseen); close,
   they fight. Lost, they search where they lost you for 6 s, then go back. Woken (after a beating or a fall), they
   don't see you for 8 s. Z shows them all, through walls, for 5 s (then a wait of 15).
+  Frostpeak and Mirrormere have watches too (`Watch.byTown`, by `IsleFolk.place`): Frostpeak's on the way up the
+  mountain and at the square, Mirrormere's along the west and south boardwalks, and each town's champion (the
+  'champion' job: six blows, blocks half) by its shard. Only the town you're in has its watch; the rest stand down,
+  and notoriety is kept a town each. Frostpeak's frozen pond is loud underfoot; in Mirrormere's water, swimming,
+  you're hard to see.
 - Fights (`watch.ts`, the walker's `perform()`: a clip played where you stand): a click by a guard who hasn't seen you
   (or has their back to you) is a silent takedown with a hidden blade (two side by side at once; in the air over one,
   as you land); otherwise a blow of your sword (it's out only in a fight). Swords are one `Kit` mesh (the village's
@@ -538,6 +543,24 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
   Coins build the village up at plots with a sign: a watchtower by the square (40), gates at its three bridges (60),
   made at load and shown when built, their colliders boxes switched on (`Box.on`). All on the isles' material: no
   new programs. The objective and the coins are the `#objective` line.
+  The other two shards, in any order (`Heist.rivals`): Frostpeak's behind the summit's cairn, Mirrormere's on the
+  west islet under the Halo. Each can be taken only once its champion is down (`Watch.isDown`), and has three ward
+  lanterns round it that stop you flying within 70 or 55 m (E puts one out, in a guard's sight the alarm; all lit
+  again if you're beaten). One shard at a time. Home, each floats round the shrine's star; all three, they come
+  together over it as the stone made whole, 150 coins and fireworks (`Heist.onWhole`).
+  Raids (`Heist.raid()`, at dusk while you're home with a shard there): three raiders ('raider' job, kept at y −500
+  till then) cross one of the village's bridges in the colours of the town whose shard they're after, and go by the
+  ways (`IsleFolk.send`) to the shrine. The watch runs them (`Watch.raid`: the village's watch, raiders only); one
+  takes the shard and runs (`Watch.flee`), and if they reach the bridge's far end it goes back to its town (and so it
+  does if you leave the village's region mid-raid). All three down: 30 coins. The watchtower marks them and rings the
+  bell (`Watch.marked`); the gates hold them 12 s; snares (30), one on each way in a few metres past its gate, each
+  catch the first raider over it, held reeling 10 s (`Watch.snare`: one blow puts them down), and are set again after
+  the raid. The guard post (80, west of the square) brings two wardens, Garth and Tilda ('warden' job, kept at y −500
+  till then), to posts either side of the shrine (`Watch.enlist`); in a raid they go for the raiders within 30 m of
+  their posts (45 once the other's out), and for the runner wherever they are, with the guards' blows and clips (five
+  blows put one down; up again after the raid), and a raider with a warden at hand fights the warden. With no shard
+  home, at half the dusks Haven's raiders come for the village's coffer at the shrine's foot instead (shown while
+  there are coins at home): the runner takes a third of it, at least 10.
 - The Observatory can be walked into: a star-chart dome inside (`S.chart`), a desk, a globe, books, and the telescope
   through the slit. E at its eyepiece looks through it (the camera leaves for the dome's top, the field narrows, a
   `#scope` vignette): the ringed planet by day, and at night A/D swaps to the moon (the exposure stopped down).
@@ -551,8 +574,10 @@ slams; Z senses Haven's guards through walls (by a guard, a click strikes or tak
 - At 1280×760 (ratio 1), day, night with the fire and fireworks, rain, the cycle, outside or in a room, every spell:
   60–98 draws, 2.9–4.5M triangles, 39 programs, no frame over 17 ms; at Frostpeak 43–75 draws and 2.0–2.8M triangles, in Haven's
   plaza 57–95 and 3.3–4.7M (at night, everyone at the fountain, at ratio 1.5 too). At Mirrormere, counted over every
-pass (the frame, its mirror, both cascades): 111–116 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
+pass (the frame, its mirror, both cascades): 111–120 draws, the same 39 programs, 60 fps. Every region's map and meshes go to the GPU at load (the warm-up's frame draws them all),
   so travel costs one frame of about 50 ms. Teleporting the camera (as screenshots do) drops a few frames; walking doesn't.
+  A raid in the village, the raiders and both wardens fighting, by day or night: 60 fps, no frame over 17 ms,
+  109–117 draws over every pass, 4.5–4.7M triangles, the same 39 programs.
 
 ### Per-frame code
 

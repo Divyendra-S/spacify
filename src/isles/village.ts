@@ -524,7 +524,8 @@ export function buildVillage() {
   // walls of big stones: along the way up to the terrace, round the square's north, along the way in
   wall([[-3, -6], [-3.4, -12], [-2.4, -19]])
   wall([[3, -6], [3.6, -12], [4.6, -18]])
-  wall([[-6.5, -6.6], [-9.6, -3.6]])
+  wall([[-6.5, -6.6], [-7.1, -6.0]]) // (a gap where the way to the mill goes through, by its lantern)
+  wall([[-8.4, -4.8], [-9.6, -3.6]])
   wall([[6.5, -6.6], [9.8, -2.4]])
   wall([[-19.5, 29], [-13, 20], [-7, 14.5]], 0.6)
   wall([[16, 7.5], [22, 12.5]], 0.55)

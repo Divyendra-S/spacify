@@ -548,7 +548,10 @@ export function groundY(x: number, y: number, z: number) {
     for (const d of DECKS) if (x > d.x0 && x < d.x1 && z > d.z0 && z < d.z1 && d.y > g && d.y < y + 1.2) g = d.y
   return g
 }
-for (const b of BRIDGES) (b.ay = groundY(b.ax, 99, b.az)), (b.by = groundY(b.bx, 99, b.bz))
+// (each end on its isle's ground: no deck counts while they're found, or one with its ends still at 0 is the ground
+// over an isle lower than that, as the Lookout is)
+for (const b of BRIDGES) b.ay = b.by = -1e9
+for (const [b, ay, by] of BRIDGES.map(b => [b, groundY(b.ax, 99, b.az), groundY(b.bx, 99, b.bz)] as const)) (b.ay = ay), (b.by = by)
 
 // ---- the stepping stones along the ways (or a step, where a way climbs): placed here, so the map knows where grass
 // can't grow; village.ts builds them

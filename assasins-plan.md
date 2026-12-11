@@ -293,6 +293,32 @@ Step 1 comes first on purpose: if moving doesn't feel good, nothing built on it 
   - Left for step 5: more missions in the chain (tail and eavesdrop for the patrol's gap, free a prisoner, sabotage
     the airships' moorings), a captain who looks the part, carrying bodies, the civilians' rule now that there's loot
     to lose, more to build (walls, lanterns, recruited guards) and better gear to buy (a quieter blade, a longer Sense).
+- **Step 6, Frostpeak and Mirrormere: built (2026-12-11).** Each has a watch of its own now (Frostpeak: up and down
+  the way to the summit and a post at the square; Mirrormere: along the west and south boardwalks), and a champion by
+  its shard (Ingrid at Frostpeak's cairn, Corvin on Mirrormere's west islet under the Halo): six blows to put down, half
+  their blows blocked, and the shard can't be taken while they stand. Three ward lanterns round each shard stop fliers
+  (70 m at Frostpeak, so you climb the mountain; 55 m at Mirrormere, so you swim out), and E puts one out. Frostpeak's
+  frozen pond is loud underfoot; in Mirrormere's water you're hard to see. Shards in any order, one at a time; all
+  three home, the stone is whole over the shrine (150 coins, fireworks). Notoriety is kept per town. 60 fps, 39
+  programs.
+  - Left for step 6: footprints in Frostpeak's snow, the vault and the eavesdropping missions, a champion with moves of
+    their own (today they fight as guards do, only harder), and what the whole stone does for your island (step 7).
+
+- **Step 7, your island under attack: built (2026-12-11).** At dusk, with a shard home, the town it came from sends
+  three raiders over one of the village's bridges for it. One takes it from the shrine and runs; if they get back over
+  the bridge, it's theirs again, and so it is if you leave the village while they're there. Put the runner down and
+  it's back on the shrine (the next raider there may take it again); put them all down for 30 coins. Defences to
+  build: the watchtower marks them and warns you; the gates hold them up; snares on the ways in each catch one, held
+  reeling (one blow puts them down); the guard post brings two wardens, Garth and Tilda, who keep the shrine and go out
+  together to fight raiders near it, and the runner anywhere. With every defence built, a raid is often seen off with
+  no help from you. With no shard home, Haven's raiders come at half the dusks for the village's coffer instead, and
+  the runner takes a third of it. Raiders reach the shrine at a jog, in about a minute. A raid costs nothing measurable
+  (60 fps, the same 39 programs). (A wall across the way to the Mill had no gap for walkers; it has one now. The
+  Lookout's bridge ended 3.8 m over the Lookout's ground, so nobody could walk off it there: the bridges' ends were
+  found with their own decks counted as ground. They're on the ground now.)
+  - Left for step 7: walls (the villagers walk round stones, not along a wall, so one would trap them as the Mill's
+    did, and the gates already hold the ways), lanterns (the square has its lantern posts, and the watchtower already
+    marks raiders), and raids that the wardens and traps defend while you're away (today a raid needs you home).
 
 ## Open questions
 

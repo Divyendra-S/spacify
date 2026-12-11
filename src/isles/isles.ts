@@ -273,13 +273,17 @@ export async function startIsles(say: (s: string) => Promise<void>) {
   sword.add(new THREE.SphereGeometry(0.026, 6, 4), new THREE.Matrix4().makeTranslation(0, -0.11, 0), S.iron, 0x8a6a34)
   const swordGeo = sword.mesh(solid).geometry
   watch.arm(() => new THREE.Mesh(swordGeo, solid))
-  // Haven's heist: the key, the shard, purses, and the village built up with them (heist.ts)
+  // the heists: Haven's key and shard, purses, the village built up with them; Frostpeak's and Mirrormere's shards
+  // behind their wards and champions; the stone made whole (heist.ts)
   const heist = new Heist(folk, watch, boxes, solid)
   heist.onSay = (s, t) => spells.say(s, t)
-  root.add(heist.home, heist.haven)
-  castShadows(heist.home), castShadows(heist.haven)
+  heist.onWhole = () => {
+    for (let k = 0; k < 6; k++) fireworks.launch((Math.random() - 0.5) * 40, 2, (Math.random() - 0.5) * 40)
+    fireworks.salute(0, 2, 2)
+  }
   own[0].push(heist.home)
-  own[REGIONS.findIndex(r => r.id === 'haven')].push(heist.haven)
+  for (const id of ['haven', 'frost', 'lake'] as const) own[REGIONS.findIndex(r => r.id === id)].push(heist[id])
+  for (const g of [heist.home, heist.haven, heist.frost, heist.lake]) root.add(g), castShadows(g)
   walker.onJump = () => sound.jump()
 
   // ---- the boat: E by it gets you in (you stand in it; W/S row, A/D turn), E again puts you ashore
@@ -714,7 +718,7 @@ export async function startIsles(say: (s: string) => Promise<void>) {
     // the people
     folk.update(wdt, walker.pos, camWorld, fwd, nightK > 0.6)
     watch.update(wdt, walker, walkInput.slow, nightK, rainK, camera, camWorld)
-    heist.update(dt, walker, here === REGIONS[0], wtime)
+    heist.update(dt, walker, here === REGIONS[0], wtime, nightK)
     // the fire: its light flickering, its embers going up
     flick = 0.82 + 0.1 * Math.sin(wtime * 13.7) * Math.sin(wtime * 7.3 + 1) + 0.08 * Math.sin(wtime * 23.1)
     for (emberN += wdt * 22; emberN >= 1; emberN--) {

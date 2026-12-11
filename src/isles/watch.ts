@@ -13,6 +13,13 @@
 // dodges back from it). Three blows put a guard down. Whoever finds one down raises the alarm. Loud spells in Haven
 // (a giant, the lance, the nova, a storm, falling stars, a black hole) bring the whole watch at three stars; the quiet
 // ones help: time stopped stops them, and a pixie is hard to see.
+// Frostpeak and Mirrormere have watches of their own (step 6), each with its champion by its shard (heist.ts): six
+// blows to put down, and they block more. The town you're in has its watch, the others stand down: notoriety is kept
+// a town each. Frostpeak's frozen pond is loud underfoot; in Mirrormere's water, swimming, you're hard to make out.
+// Raiders on your own isle (step 7, heist.ts) are a watch too, while they're there: they see you, fight and go down as
+// guards do, but the one with a shard runs (`flee`), and with the watchtower built they're marked (`marked`). The
+// village's wardens (`enlist`) go for them, the runner first, with the same blows; a raider with a warden at hand
+// fights the warden. A snare (`snare`) holds one where they are, reeling: one blow puts them down.
 import * as THREE from 'three'
 import type { Box } from '../base/cistern'
 import type { Person } from '../city/folk'
@@ -20,18 +27,25 @@ import { sound } from '../audio/sound'
 import { Suit } from '../people/suit'
 import type { Ring, Walker } from '../people/walker'
 import type { IsleFolk } from './folk'
-import { regionOf } from './shape'
+import { ICE, LAKE, LAKE_W, groundY, inIsle, regionOf } from './shape'
 
 const CALM = 0, LOOK = 1, CHASE = 2, SEARCH = 3
 type Guard = {
   p: Person; k: number; state: number; rate: number; vis: boolean; x: number; z: number; t: number; hitT: number
   el: HTMLDivElement; fill: HTMLDivElement; on: boolean; sx: number; sy: number; shown: number
-  hp: number; play: string; playT: number; stun: number; down: boolean; found: boolean; combo: boolean; sword: THREE.Object3D | null
+  champ: boolean; hp: number; play: string; playT: number; stun: number; down: boolean; found: boolean; combo: boolean; sword: THREE.Object3D | null
+  foe: Ally | null; held: boolean; snare: number // (a raider's: the warden their blow is for; stood still by the watch; s left in a snare)
 }
+// one of the village's wardens: in a raid, after the raiders
+type Ally = { p: Person; hp: number; play: string; playT: number; hitT: number; down: boolean; combo: boolean; on: boolean; foe: Guard | null; sword: THREE.Object3D | null }
 const HUH = ['Hm? Who goes there?', 'Did you see that?', 'Something moved…', 'Hold on. You there?']
 const STOP = ['Thief! Stop!', 'There! Get them!', 'Ring the bell!', 'Stop right there!']
 const HIT = ['Got you!', 'Down you go!', 'Stay down!']
 const DOWN = ['Man down! Find them!', 'Wake up! Who did this?', 'Someone’s been here. Search!']
+const SEEN = ['We’re seen! Get them!', 'It’s them! Cut them down!', 'Keep them off us!']
+const WARD = ['Not in our village!', 'Drop it, thief!', 'For the village!', 'Get back over your bridge!']
+const WARD_DOWN = ['I’m down… stop them!', 'Ugh… they’re getting away!']
+const TOWNS: Record<string, string> = { haven: 'Haven', frost: 'Frostpeak', lake: 'Mirrormere', home: 'the village' }
 const pick = (a: string[]) => a[Math.floor(Math.random() * a.length)]
 // a guard's blows: when in the clip the blade lands (s), how hard, how far it reaches (a heavy one can't be parried)
 const BLOW: Record<string, { at: number; dmg: number; reach: number }> = {
@@ -87,6 +101,12 @@ const slab = (a: number, d: number, lo: number, hi: number) => {
 
 export class Watch {
   notoriety = 0
+  /** raiders on your isle: theirs is the watch there, while it's on */
+  raid = false
+  /** (the watchtower's) all of them shown, through walls */
+  marked = false
+  /** one who runs and won't stop to fight (a raider with a shard) */
+  flee: Person | null = null
   /** a guard's blow: how hard, and from where */
   onStrike: (dmg: number, x: number, z: number) => void = () => {}
   /** a hint, the first time it's of use */
@@ -104,8 +124,12 @@ export class Watch {
   private parryCool = 0
   private dodgeT = 0 // s left of a dodge (no blow lands)
   private pounce = 0 // s left of a takedown from above, armed in the air
-  private readonly guards: Guard[] = []
+  private guards: Guard[] = [] // (the town's you're in)
+  private readonly byTown: Record<string, Guard[]> = {}
+  private readonly fame: Record<string, number> = {} // (each town's notoriety, while you're elsewhere)
+  private town = ''
   private readonly isGuard = new Set<Person>()
+  private readonly allies: Ally[] = []
   private readonly keeps = new Set<Person>() // (the stallholders: at their stall, you're a customer)
   private blind = 0 // s before they'll see you again, having woken
   private here = false
@@ -121,12 +145,14 @@ export class Watch {
     for (const p of folk.people) {
       const job = folk.job(p)
       if (job === 'stall') this.keeps.add(p)
-      if ((job !== 'guard' && job !== 'patrol') || regionOf(p.pos.x, p.pos.z).id !== 'haven') continue
+      const town = folk.place(p)
+      if (!TOWNS[town] || (town === 'home' ? job !== 'raider' : job !== 'guard' && job !== 'patrol' && job !== 'champion')) continue
       const el = document.createElement('div'), fill = document.createElement('div')
       el.className = 'hud alert'
       el.appendChild(fill)
       document.body.appendChild(el)
-      this.guards.push({ p, k: 0, state: CALM, rate: 0, vis: false, x: 0, z: 0, t: 0, hitT: 0, el, fill, on: false, sx: -1, sy: -1, shown: -1, hp: 3, play: '', playT: 0, stun: 0, down: false, found: false, combo: false, sword: null })
+      const champ = job === 'champion'
+      ;(this.byTown[town] ??= []).push({ p, k: 0, state: CALM, rate: 0, vis: false, x: 0, z: 0, t: 0, hitT: 0, el, fill, on: false, sx: -1, sy: -1, shown: -1, champ, hp: champ ? 6 : 3, play: '', playT: 0, stun: 0, down: false, found: false, combo: false, sword: null, foe: null, held: false, snare: 0 })
       this.isGuard.add(p)
     }
     this.wanted = document.createElement('div')
@@ -139,12 +165,38 @@ export class Watch {
   reset() {
     this.blind = 8
     this.mineOut(false)
+    // (beaten in a raid, you wake in the village with the raid still on: who's down there stays down)
+    const raid = this.raid && this.town === 'home'
     for (const g of this.guards) {
-      ;(g.k = 0), (g.state = CALM), (g.hp = 3), (g.play = ''), (g.stun = 0), (g.found = false)
+      if (raid && g.down) continue
+      ;(g.k = 0), (g.state = CALM), (g.hp = g.champ ? 6 : 3), (g.play = ''), (g.stun = 0), (g.found = false), (g.foe = null), (g.held = false), (g.snare = 0)
       this.folk.steer(g.p, false)
       if (g.down) (g.down = false), this.folk.knock(g.p, false)
       g.p.drive.act = ''
     }
+    // (the wardens up again, back to their posts)
+    if (!raid) for (const a of this.allies) {
+      ;(a.hp = 5), (a.play = ''), (a.on = false), (a.foe = null)
+      this.folk.steer(a.p, false)
+      if (a.down) (a.down = false), this.folk.knock(a.p, false)
+      a.p.drive.act = ''
+    }
+  }
+
+  /** One of the village's wardens, taken on (heist.ts): in a raid, after the raiders. */
+  enlist(p: Person) {
+    if (this.allies.some(a => a.p === p)) return
+    this.allies.push({ p, hp: 5, play: '', playT: 0, hitT: 0, down: false, combo: false, on: false, foe: null, sword: null })
+    this.isGuard.add(p)
+  }
+  /** A raider caught in a snare: held where they are for `secs`, reeling (one blow, or a takedown, puts them down). */
+  snare(p: Person, secs: number) {
+    for (const g of this.guards)
+      if (g.p === p && !g.down) {
+        ;(g.snare = g.stun = secs), (g.play = '')
+        this.folk.shout(p, pick(['A snare! Cut me loose!', 'My foot! A snare!', 'Trapped! Go on without me!']))
+        sound.thud(5)
+      }
   }
 
   /** Swords for the guards, and yours (made by `make`). */
@@ -215,6 +267,11 @@ export class Watch {
       if (g.p === p) return this.dist(g, P) < 1.8 && Math.abs(p.pos.y - P.y) < 1.5 && (g.down || (g.state !== CHASE && this.front(g, P) < -0.2))
     return false
   }
+  /** Is p (one of the watch) down? */
+  isDown(p: Person) {
+    for (const g of this.guards) if (g.p === p) return g.down
+    return false
+  }
   /** Is any of them after you? */
   get chased() {
     for (const g of this.guards) if (g.state === CHASE) return true
@@ -229,7 +286,7 @@ export class Watch {
   /** Each frame: you, whether you're going carefully (C), the night and the rain (0..1), and the camera to put the
    * meters on the screen (its place in the world). */
   update(dt: number, you: Walker, careful: boolean, night: number, rain: number, camera: THREE.Camera, camWorld: THREE.Vector3) {
-    const P = you.pos, here = regionOf(P.x, P.z).id === 'haven'
+    const P = you.pos, id = regionOf(P.x, P.z).id, town = TOWNS[id] && (id !== 'home' || this.raid) ? id : ''
     this.you = you
     this.time += dt
     this.senseT -= dt
@@ -238,7 +295,17 @@ export class Watch {
     this.parryCool -= dt
     this.dodgeT -= dt
     this.pounce -= dt
-    if (here !== this.here && !(this.here = here)) this.reset()
+    if (town !== this.town) {
+      // (another town's watch: this one stands down, its meters hidden, its notoriety kept)
+      this.reset()
+      this.blind = 0
+      for (const g of this.guards) (g.on = false), (g.el.style.display = 'none')
+      this.fame[this.town] = this.notoriety
+      this.notoriety = this.fame[town] ?? 0
+      this.guards = this.byTown[town] ?? []
+      this.town = town
+    }
+    const here = (this.here = !!town)
     if ((this.blind -= dt) > 0) for (const g of this.guards) (g.vis = false), (g.rate = 0)
     else if (here) this.watch(dt, you, careful, night, rain)
     if (here) this.fight(dt, you)
@@ -325,22 +392,121 @@ export class Watch {
         const was = g.playT, b = BLOW[g.play]
         g.playT += dt
         if (g.play === 'heavy') q.addScaledVector(_e.set(-Math.sin(g.p.yaw), 0, -Math.cos(g.p.yaw)), (0.95 / dur('heavy')) * dt)
-        if (b && was < b.at && g.playT >= b.at) this.blow(g, b, P)
+        if (b && was < b.at && g.playT >= b.at) g.foe ? this.blowAlly(g, g.foe, b) : this.blow(g, b, P)
         if (g.playT >= dur(g.play)) g.play = ''
-      } else if (g.state === CHASE && g.vis && !g.p.air && this.dist(g, P) < 2.4 && Math.abs(q.y - P.y) < 1.5 && g.hitT <= 0 && busy < (this.notoriety >= 3 ? 2 : 1) && you.grounded) {
+      } else if (g.state === CHASE && g.vis && !g.p.air && this.dist(g, P) < 2.4 && Math.abs(q.y - P.y) < 1.5 && g.hitT <= 0 && g.stun <= 0 && busy < (this.notoriety >= 3 ? 2 : 1) && you.grounded) {
         g.play = Math.random() < 0.25 ? 'heavy' : (g.combo = !g.combo) ? 'slash_in' : 'slash_out'
         g.playT = 0
         g.hitT = 1.6 + Math.random() * 1.4
+        g.foe = null
         busy++
       }
-      const close = g.state === CHASE && this.dist(g, P) < 4
-      fighting ||= close
-      ;(d.act = g.play || (close && Math.hypot(g.p.vel.x, g.p.vel.z) < 0.6 ? 'fight' : '')), (d.actT = g.play ? g.playT : this.time)
+      // (a raider: in a snare, held there; a warden at hand, nearer than you, fought; a blow taken, stood still)
+      let foe: Ally | null = null
+      if (g.snare > 0) g.snare -= dt
+      else if (this.town === 'home' && g.p !== this.flee)
+        for (const a of this.allies) {
+          const k = this.dist(g, a.p.pos)
+          if (!a.down && k < 2.3 && Math.abs(a.p.pos.y - q.y) < 1.5 && (g.state !== CHASE || k < this.dist(g, P)) && (!foe || k < this.dist(g, foe.p.pos))) foe = a
+        }
+      if (foe && !g.play && g.hitT <= 0 && g.stun <= 0) {
+        g.play = Math.random() < 0.25 ? 'heavy' : (g.combo = !g.combo) ? 'slash_in' : 'slash_out'
+        ;(g.playT = 0), (g.hitT = 1.5 + Math.random() * 1.4), (g.foe = foe)
+      }
+      const hold = g.snare > 0 || !!foe || (!!g.play && g.state === CALM)
+      if (hold) this.folk.steer(g.p, true, foe ? foe.p.pos.x : q.x, foe ? foe.p.pos.z : q.z, 0)
+      else if (g.held && g.state === CALM) this.folk.steer(g.p, false)
+      g.held = hold
+      const close = (g.state === CHASE && this.dist(g, P) < 4) || !!foe
+      fighting ||= g.state === CHASE && this.dist(g, P) < 4
+      ;(d.act = g.play || (g.snare > 0 ? 'hit' : close && Math.hypot(g.p.vel.x, g.p.vel.z) < 0.6 ? 'fight' : '')), (d.actT = g.play ? g.playT : g.snare > 0 ? this.time % dur('hit') : this.time)
       d.anchor = null
     }
+    if (this.town === 'home') this.defend(dt)
     if (fighting) this.tip('fight', '<b>Click</b> strikes · <b>right-click</b> parries as their marker flashes white · <b>Space</b> jumps back from an orange one')
     else for (const g of this.guards) if (!g.down && g.state !== CHASE && this.dist(g, P) < 2.8 && (g.k < 0.5 || this.front(g, P) < 0)) this.tip('down', '<b>Click</b> by a guard who hasn’t seen you: a silent takedown')
     if (!my && !fighting) this.mineOut(false)
+  }
+
+  // the wardens, in a raid: each at the raider running with the loot, else the nearest still up; their blows land as
+  // yours do (a reeling raider goes down at once; else they may block it); none left, back to their posts
+  private defend(dt: number) {
+    for (const a of this.allies) {
+      const d = a.p.drive, q = a.p.pos
+      if (a.down) {
+        a.playT += dt
+        ;(d.act = a.play), (d.actT = a.playT)
+        continue
+      }
+      a.hitT -= dt
+      if (a.play) {
+        const was = a.playT, b = BLOW[a.play]
+        a.playT += dt
+        if (b && was < b.at && a.playT >= b.at && a.foe) this.cutBy(a, a.foe, b)
+        if (a.playT >= dur(a.play)) a.play = ''
+      }
+      // (they keep to the shrine: a raider within 30 m of their post, or 45 once the other's gone out (they go
+      // together), or the runner wherever they go)
+      let foe: Guard | null = null, fd = Infinity
+      const home = a.p.spec.home!, reach = this.allies.some(o => o !== a && o.on && !o.down) ? 45 : 30
+      for (const g of this.guards) {
+        const r = g.p.pos, run = g.p === this.flee, k = Math.hypot(r.x - q.x, r.z - q.z) - (run ? 1e3 : 0)
+        if (!g.down && (run || Math.hypot(r.x - home.x, r.z - home.z) < reach) && k < fd) (fd = k), (foe = g)
+      }
+      if (!foe) {
+        if (a.on) (a.on = false), this.folk.steer(a.p, false), this.folk.shout(a.p, 'All clear.')
+        ;(d.act = a.play), (d.actT = a.playT), (d.anchor = null)
+        continue
+      }
+      if (!a.on) (a.on = true), this.folk.shout(a.p, pick(WARD))
+      const k = Math.hypot(foe.p.pos.x - q.x, foe.p.pos.z - q.z)
+      this.folk.steer(a.p, true, foe.p.pos.x, foe.p.pos.z, k > 1.7 && !a.play ? (foe.p === this.flee ? 4.4 : 3.8) : 0)
+      if (!a.play && k < 2.3 && a.hitT <= 0 && Math.abs(foe.p.pos.y - q.y) < 1.5) {
+        a.play = (a.combo = !a.combo) ? 'slash_in' : 'slash_out'
+        ;(a.playT = 0), (a.hitT = 1.2 + Math.random() * 1.1), (a.foe = foe)
+        if (Math.random() < 0.15) this.folk.shout(a.p, pick(WARD))
+      }
+      ;(d.act = a.play || (k < 4 && Math.hypot(a.p.vel.x, a.p.vel.z) < 0.6 ? 'fight' : '')), (d.actT = a.play ? a.playT : this.time)
+      d.anchor = null
+    }
+  }
+  // a warden's blade on a raider
+  private cutBy(a: Ally, g: Guard, b: { reach: number }) {
+    sound.swish()
+    const q = a.p.pos
+    if (g.down || this.dist(g, q) > b.reach || Math.abs(g.p.pos.y - q.y) > 1.5) return
+    if (g.stun > 0) return this.fell(g, q)
+    if (!g.play && g.p !== this.flee && Math.random() < 0.25) {
+      ;(g.play = 'parry'), (g.playT = 0)
+      return sound.clang()
+    }
+    sound.thud(7)
+    if (--g.hp <= 0) return this.fell(g, q)
+    if (g.play !== 'heavy') (g.play = 'hit'), (g.playT = 0), (g.hitT = Math.max(g.hitT, 0.8))
+  }
+  // a raider's blade on a warden: out of reach, or behind; parried; else it lands, and after five they're down (up
+  // again when the raid's over)
+  private blowAlly(g: Guard, a: Ally, b: { reach: number }) {
+    sound.swish()
+    const q = g.p.pos, P = a.p.pos
+    if (a.down || this.dist(g, P) > b.reach || this.front(g, P) < 0.3 || Math.abs(P.y - q.y) > 1.5) return
+    if (!a.play && Math.random() < 0.35) {
+      ;(a.play = 'parry'), (a.playT = 0)
+      return sound.clang()
+    }
+    sound.thud(7)
+    if (--a.hp > 0) {
+      if (!a.play) (a.play = 'hit'), (a.playT = 0), (a.hitT = Math.max(a.hitT, 0.8))
+      return
+    }
+    const dx = q.x - P.x, dz = q.z - P.z
+    a.down = true
+    a.play = -Math.sin(a.p.yaw) * dx - Math.cos(a.p.yaw) * dz > 0 ? 'fall_b' : 'fall_f' // (away from the blow)
+    a.playT = 0
+    this.folk.steer(a.p, false)
+    this.folk.knock(a.p, true)
+    this.folk.shout(a.p, pick(WARD_DOWN))
+    sound.thud(9, true)
   }
 
   private tip(key: string, s: string) {
@@ -351,7 +517,7 @@ export class Watch {
   private cut(g: Guard, P: THREE.Vector3) {
     if (g.stun > 0) return this.fell(g, P)
     if (g.state !== CHASE) this.alarm(g)
-    if (!g.play && Math.random() < 0.35) {
+    if (!g.play && Math.random() < (g.champ ? 0.5 : 0.35)) {
       ;(g.play = 'parry'), (g.playT = 0)
       return sound.clang()
     }
@@ -378,6 +544,7 @@ export class Watch {
   private arms(you: Walker) {
     if (!this.make) return
     for (const g of this.guards) grip(g.p.suit, (g.sword ??= this.make()))
+    for (const a of this.allies) grip(a.p.suit, (a.sword ??= this.make()))
     if (!this.mine) (this.mine = this.make()), (this.mine.visible = false)
     grip(you.suit, this.mine)
   }
@@ -390,6 +557,8 @@ export class Watch {
       const v = Math.hypot(you.vel.x, you.vel.z)
       let loud = you.flying ? 2.5 : you.mode !== 'walk' || !you.grounded ? 1.6 : v < 0.3 ? 0.45 : careful || v < 2 ? 0.6 : v > 5 ? 1.8 : 1
       if (you.size < 1) loud *= 0.15 // (a pixie)
+      if (this.town === 'frost' && v > 0.3 && Math.hypot(P.x - ICE.x, P.z - ICE.z) < ICE.r) loud *= 2 // (the ice cracks and rings)
+      if (this.town === 'lake' && P.y < LAKE_W + 0.2 && inIsle(LAKE, P.x, P.z) && LAKE_W - groundY(P.x, P.y, P.z) > 0.9) loud *= 0.25 // (swimming)
       let near = 0
       if (loud <= 1)
         for (const q of this.folk.people)
@@ -401,7 +570,7 @@ export class Watch {
         const q = g.p.pos, dx = P.x - q.x, dz = P.z - q.z, dh = Math.hypot(dx, dz), d = Math.hypot(dh, P.y + chest - q.y - 1.6)
         g.vis = false
         g.rate = 0
-        if (d > range || (near >= 2 && d > 3.5 && loud < 0.1)) continue
+        if (d > range || (near >= 2 && d > 3.5 && loud < 0.1) || g.p === this.flee) continue
         // in front of them (a chaser keeps you in view); out of the corner of the eye, near; or heard, nearer
         const c = (-Math.sin(g.p.yaw) * dx - Math.cos(g.p.yaw) * dz) / Math.max(dh, 1e-3)
         const look = g.state === CHASE || c > 0.55 ? 1 : c > -0.1 && d < 9 ? 0.35 : loud >= 1.6 && d < 3 * loud ? 0.5 : 0
@@ -436,6 +605,7 @@ export class Watch {
       if (g.down) continue
       g.hitT -= dt
       if (g.vis) (g.x = P.x), (g.z = P.z)
+      if (g.p === this.flee && g.state !== CALM) (g.state = CALM), (g.k = 0), this.folk.steer(g.p, false)
       g.k = Math.min(1, Math.max(0, g.k + (g.rate > 0.02 ? g.rate : g.state === CHASE ? 0 : -0.12) * dt))
       const tx = g.x - q.x, tz = g.z - q.z, to = Math.hypot(tx, tz)
       if (g.state === CALM) {
@@ -486,7 +656,7 @@ export class Watch {
     g.state = CHASE
     g.k = 1
     g.t = 0
-    this.folk.shout(g.p, pick(STOP))
+    this.folk.shout(g.p, pick(this.town === 'home' ? SEEN : STOP))
     const q = g.p.pos
     for (const o of this.guards) {
       const p = o.p.pos
@@ -531,7 +701,7 @@ export class Watch {
   private show(camera: THREE.Camera, camWorld: THREE.Vector3) {
     for (const g of this.guards) {
       let on = false
-      if (this.here && !g.down && (g.k > 0.02 || g.state !== CALM || this.senseT > 0)) {
+      if (this.here && !g.down && (g.k > 0.02 || g.state !== CALM || this.senseT > 0 || this.marked)) {
         g.p.head(_e).setY(_e.y + 0.6).sub(camWorld)
         const dist = _e.length()
         _e.project(camera)
@@ -547,10 +717,10 @@ export class Watch {
       }
       if (on !== g.on) (g.on = on), (g.el.style.display = on ? 'block' : 'none')
     }
-    const w = this.here ? this.notoriety : 0
+    const w = this.here && this.town !== 'home' ? this.notoriety : 0
     if (w !== this.wantedShown) {
       this.wantedShown = w
-      this.wanted.textContent = w ? `Haven's watch knows you ${'★'.repeat(w)}${'☆'.repeat(3 - w)}` : ''
+      this.wanted.textContent = w ? `${TOWNS[this.town]}'s watch knows you ${'★'.repeat(w)}${'☆'.repeat(3 - w)}` : ''
       this.wanted.style.display = w ? 'block' : 'none'
     }
   }
